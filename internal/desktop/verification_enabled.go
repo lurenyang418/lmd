@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"leafmark/internal/exporttheme"
 	"leafmark/internal/nativeeditor"
 	"leafmark/internal/workspace"
 )
@@ -29,7 +30,7 @@ func prepareVerification(files *Files) {
 	if err = os.MkdirAll(data, 0700); err != nil {
 		panic(err)
 	}
-	if err = os.Setenv("LEAFMARK_NATIVE_DATA_DIR", data); err != nil {
+	if err = os.Setenv("LMD_NATIVE_DATA_DIR", data); err != nil {
 		panic(err)
 	}
 	_ = os.Remove(filepath.Join(data, "native-recovery.json"))
@@ -63,7 +64,7 @@ func prepareVerification(files *Files) {
 	if _, err = files.store.Load(verificationPath); err != nil {
 		panic(err)
 	}
-	mygo.App.SetName("Leafmark 原生验证")
+	mygo.App.SetName("lmd 原生验证")
 }
 
 // 真实窗口由 ui.View 绘制；输入通过与 HandleInput 相同的入口处理，截图来自原生 Content。
@@ -560,6 +561,126 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			return
 		}
 		results["exportPDFDarkBytes"] = len(darkPDF)
+		// 验证独立导出主题与编辑器深浅色解耦，以及跨纸张/横向/单色打印 PDF 链路。
+		var techHTML, minHTML string
+		var techCfg, minCfg exporttheme.Config
+		mygo.RunOnMain(func() {
+			originalTheme := app.settings.Theme
+			app.settings.Theme = "dark"
+			id, name, md, _ := app.exportSnapshot()
+			techCfg = exporttheme.DefaultConfig()
+			techCfg.Theme = exporttheme.ThemeTechnical
+			techCfg.PageSize = exporttheme.PageA5
+			techCfg.Landscape = true
+			techCfg.ShowHeader = true
+			techCfg.ShowFooter = true
+			techTheme := exporttheme.Resolve(techCfg, app.exportDark())
+			techHTML = exportDocumentWith(name, renderExportBodyWith(app.assets, id, md, techTheme, techCfg), techTheme, techCfg)
+
+			minCfg = exporttheme.DefaultConfig()
+			minCfg.Theme = exporttheme.ThemeMinimal
+			minTheme := exporttheme.Resolve(minCfg, app.exportDark())
+			minHTML = exportDocumentWith(name, renderExportBodyWith(app.assets, id, md, minTheme, minCfg), minTheme, minCfg)
+			app.settings.Theme = originalTheme
+		})
+		if strings.Contains(techHTML, `class="dark"`) || !strings.Contains(techHTML, "@page { size: A5 landscape;") {
+			finishNativeVerification(results, fmt.Errorf("技术文档导出主题未与深色编辑器解耦或缺少 A5 横向规则"))
+			return
+		}
+		if strings.Contains(minHTML, `class="dark"`) {
+			finishNativeVerification(results, fmt.Errorf("极简打印主题未与深色编辑器解耦"))
+			return
+		}
+		techPDF, techErr := renderPDFWith(techHTML, techCfg)
+		if techErr != nil || !strings.HasPrefix(string(techPDF[:min(len(techPDF), 5)]), "%PDF-") {
+			finishNativeVerification(results, fmt.Errorf("技术文档 A5 横向 PDF 导出失败：%v", techErr))
+			return
+		}
+		_ = os.WriteFile("verification/native-export-technical.pdf", techPDF, 0644)
+		results["exportTechnicalPDFBytes"] = len(techPDF)
+
+		// 验证快捷速查弹窗与导出选项弹窗在真实窗口中正常打开和关闭。
+		mygo.RunOnMain(func() {
+			app.command("shortcut-help")
+		})
+		win.Invalidate()
+		refreshVerificationWindow(win)
+		time.Sleep(150 * time.Millisecond)
+		if shot, captureErr := win.CapturePage(); captureErr == nil {
+			_ = os.WriteFile("verification/native-shortcut-help.png", shot, 0644)
+		}
+		mygo.RunOnMain(func() {
+			if !app.shortcutHelpOpen {
+				err = fmt.Errorf("快捷键速查弹窗未打开")
+				return
+			}
+			app.command("shortcut-help")
+			if app.shortcutHelpOpen {
+				err = fmt.Errorf("快捷键速查弹窗未关闭")
+				return
+			}
+			app.command("export-pdf")
+		})
+		if err != nil {
+			finishNativeVerification(results, err)
+			return
+		}
+		win.Invalidate()
+		refreshVerificationWindow(win)
+		time.Sleep(150 * time.Millisecond)
+		if shot, captureErr := win.CapturePage(); captureErr == nil {
+			_ = os.WriteFile("verification/native-export-dialog.png", shot, 0644)
+		}
+		mygo.RunOnMain(func() {
+			if !app.exportOpen || app.exportFormat != "pdf" {
+				err = fmt.Errorf("导出选项弹窗未打开")
+				return
+			}
+			app.exportOpen = false
+		})
+		if err != nil {
+			finishNativeVerification(results, err)
+			return
+		}
+		results["p1Dialogs"] = true
+
+		// 验证 P2：命令面板在真实窗口正常打开/关闭，以及目录+封面导出链路。
+		mygo.RunOnMain(func() {
+			app.command("command-palette")
+		})
+		win.Invalidate()
+		refreshVerificationWindow(win)
+		time.Sleep(150 * time.Millisecond)
+		if shot, captureErr := win.CapturePage(); captureErr == nil {
+			_ = os.WriteFile("verification/native-command-palette.png", shot, 0644)
+		}
+		var tocHTML string
+		mygo.RunOnMain(func() {
+			if !app.paletteOpen {
+				err = fmt.Errorf("命令面板未打开")
+				return
+			}
+			app.command("command-palette")
+			if app.paletteOpen {
+				err = fmt.Errorf("命令面板未关闭")
+				return
+			}
+			id, name, md, _ := app.exportSnapshot()
+			cfg := exporttheme.DefaultConfig()
+			cfg.ShowTOC = true
+			cfg.CoverPage = true
+			theme := exporttheme.ResolveWithCustom(cfg, app.exportDark(), app.customExportThemes)
+			tocHTML = exportDocumentWith(name, renderExportBodyWith(app.assets, id, md, theme, cfg), theme, cfg)
+		})
+		if err != nil {
+			finishNativeVerification(results, err)
+			return
+		}
+		if !strings.Contains(tocHTML, `<section class="export-cover">`) || !strings.Contains(tocHTML, `<nav class="export-toc"`) {
+			finishNativeVerification(results, fmt.Errorf("P2 导出目录或封面未生成"))
+			return
+		}
+		results["p2Features"] = true
 		// 在真实窗口验证源码文本域贴右边，以及标题定位不修改原文。
 		mygo.RunOnMain(func() { app.command("source") })
 		// Windows 的窗口刷新是异步的，等待源码视图真正完成布局再读取边界。

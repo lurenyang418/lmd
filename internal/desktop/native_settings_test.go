@@ -249,7 +249,7 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	if !ok || side.X != 8 || side.Y != 8 || side.W != sidebarDefaultWidth-16 || side.H != 744 {
 		t.Fatalf("设置侧栏尺寸不符：%+v", side)
 	}
-	for _, text := range []string{"Leafmark", "排版与布局", "书写与保存", "个性化", "留一点空间，给书写。", "调整即时生效", "恢复默认设置"} {
+	for _, text := range []string{"lmd", "排版与布局", "书写与保存", "个性化", "留一点空间，给书写。", "调整即时生效", "恢复默认设置"} {
 		if !view.HasText(text) {
 			t.Fatalf("编辑器页缺少 %q", text)
 		}
@@ -288,7 +288,7 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 		t.Fatalf("下拉未改变设置：%+v", app.settings)
 	}
 	click("前往外观")
-	if app.settingsSection != "appearance" || !view.HasText("Leafmark 深色") {
+	if app.settingsSection != "appearance" || !view.HasText("lmd 深色") {
 		t.Fatal("个性化入口应跳到外观页")
 	}
 	click("深色")
@@ -358,7 +358,7 @@ func TestSettingsThemePreviewSelection(t *testing.T) {
 			view.Frame()
 			effectiveDark := theme == "dark" || theme == "system" && systemDark
 			image := view.Image()
-			for i, name := range []string{"Leafmark 浅色预览", "Leafmark 深色预览"} {
+			for i, name := range []string{"lmd 浅色预览", "lmd 深色预览"} {
 				r, found := view.Find(name)
 				if !found || r.W <= 0 || r.H < 340 {
 					t.Fatalf("%s 系统深色=%v：预览尺寸不符：%s %+v", theme, systemDark, name, r)

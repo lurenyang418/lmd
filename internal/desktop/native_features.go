@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/diagram"
+	"leafmark/internal/exporttheme"
 	"leafmark/internal/mathlayout"
 	"leafmark/internal/nativeeditor"
 	"leafmark/internal/richtext"
@@ -663,6 +664,90 @@ const (
 	exportContentWidth = 776 // 856 的版心减去两侧 40 的内边距
 )
 
+// exportDiagramStyleFor 把导出主题的颜色与单色标记转成 Mermaid 图表样式。
+func exportDiagramStyleFor(t exporttheme.Theme) diagram.Style {
+	return diagram.Style{
+		Font:       ui.Font{Family: t.DiagramFont, Size: 16},
+		Text:       ui.Hex(t.Ink),
+		LabelFill:  ui.Hex(t.Paper),
+		NodeFill:   ui.Hex(t.DiagramNodeFill),
+		NodeLine:   ui.Hex(t.DiagramNodeLine),
+		Edge:       ui.Hex(t.DiagramEdge),
+		GroupFill:  ui.Hex(t.DiagramGroupFill),
+		GroupLine:  ui.Hex(t.DiagramGroupLine),
+		Monochrome: t.Monochrome,
+	}
+}
+
+// exportRenderersWith 按指定导出主题与页面配置排版公式和图表。
+func exportRenderersWith(t exporttheme.Theme, cfg exporttheme.Config) richtext.Renderers {
+	cfg = cfg.Normalized()
+	diagramStyle := exportDiagramStyleFor(t)
+	maxWidth := cfg.ContentWidthPX()
+	fontSize := cfg.FontSize
+	return richtext.Renderers{
+		InlineMath: func(src string) (string, float32, bool) {
+			box, err := mathlayout.Layout(src, fontSize, false)
+			if err != nil || box == nil {
+				return "", 0, false
+			}
+			svg, err := box.SVG()
+			return svg, box.Descent, err == nil
+		},
+		DisplayMath: func(src string) (string, bool) {
+			box, err := mathlayout.Layout(src, fontSize, true)
+			if err != nil || box == nil {
+				return "", false
+			}
+			svg, err := box.SVG()
+			return svg, err == nil
+		},
+		Diagram: func(src string) (string, bool) {
+			graph, err := diagram.Parse(src)
+			if err != nil || graph == nil {
+				return "", false
+			}
+			svg := graph.Layout(diagramStyle, maxWidth).SVG()
+			return svg, svg != ""
+		},
+	}
+}
+
+// renderExportBodyWith 使用指定导出主题与页面配置渲染 HTML 正文，可在后台协程执行。
+func renderExportBodyWith(assets *Assets, id, markdown string, t exporttheme.Theme, cfg exporttheme.Config) string {
+	var imageCache map[string]string
+	return richtext.Parse(markdown).HTMLWithRenderers(func(url string) string {
+		lower := strings.ToLower(strings.TrimSpace(url))
+		if assets == nil || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			return ""
+		}
+		if cached, ok := imageCache[url]; ok {
+			return cached
+		}
+		uri, err := assets.ReadImage(id, url)
+		if err != nil {
+			uri = ""
+		}
+		if imageCache == nil {
+			imageCache = map[string]string{}
+		}
+		imageCache[url] = uri
+		return uri
+	}, exportRenderersWith(t, cfg))
+}
+
+// exportDocumentWith 按指定导出主题与页面配置拼装完整离线 HTML 文档。
+func exportDocumentWith(name, body string, t exporttheme.Theme, cfg exporttheme.Config) string {
+	class := ""
+	if t.Dark {
+		class = ` class="dark"`
+	}
+	title := strings.TrimSuffix(name, filepath.Ext(name))
+	escaped := html.EscapeString(title)
+	prepared := exporttheme.PrepareBody(body, title, cfg)
+	return "<!doctype html>\n<html lang=\"zh-CN\"" + class + ">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>" + escaped + "</title>\n<style>" + exporttheme.CSSForDocument(t, cfg, title) + "</style>\n</head>\n<body>\n<main>\n" + prepared + "</main>\n</body>\n</html>\n"
+}
+
 // exportDocument 把正文包成完整的 HTML 文档。
 func exportDocument(name, body string, dark bool) string {
 	class := ""
@@ -683,8 +768,71 @@ func exportName(name, ext string) string {
 	return strings.TrimSuffix(name, filepath.Ext(name)) + ext
 }
 
+func writeExportPreviewHTML(docHTML string) (string, error) {
+	dir := filepath.Join(os.TempDir(), "lmd-preview")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	target := filepath.Join(dir, "preview.html")
+	if info, err := os.Lstat(target); err == nil && !info.Mode().IsRegular() {
+		return "", errors.New("预览路径不是普通文件")
+	}
+	f, err := os.CreateTemp(dir, ".lmd-preview-*.html")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		return "", err
+	}
+	if _, err := f.WriteString(docHTML); err != nil {
+		f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+// previewExport 把当前文档按指定主题渲染为临时 HTML，并用系统默认浏览器打开预览（不引入 WebView）。
+func (a *nativeApp) previewExport(cfg exporttheme.Config) {
+	cfg = cfg.Normalized()
+	theme := exporttheme.ResolveWithCustom(cfg, a.exportDark(), a.customExportThemes)
+	id, name, markdown, ok := a.exportSnapshot()
+	if !ok {
+		a.notice = "当前没有可预览的文档"
+		return
+	}
+	assets := a.assets
+	go func() {
+		docHTML := exportDocumentWith(name, renderExportBodyWith(assets, id, markdown, theme, cfg), theme, cfg)
+		previewPath, err := writeExportPreviewHTML(docHTML)
+		if err == nil {
+			err = mygo.Shell.OpenPath(previewPath)
+		}
+		a.update(func() {
+			if err != nil {
+				a.notice = "打开预览失败：" + err.Error()
+				return
+			}
+			a.notice = "已在浏览器中打开导出预览"
+		})
+	}()
+}
+
 func (a *nativeApp) exportHTML() {
-	dark := a.exportDark()
+	a.openExportDialog("html")
+}
+
+func (a *nativeApp) runExportHTML(cfg exporttheme.Config) {
+	cfg = cfg.Normalized()
+	theme := exporttheme.ResolveWithCustom(cfg, a.exportDark(), a.customExportThemes)
 	id, name, markdown, ok := a.exportSnapshot()
 	if !ok {
 		return
@@ -697,7 +845,7 @@ func (a *nativeApp) exportHTML() {
 			CreateDirectories: true,
 		})
 		if err == nil && target != "" {
-			docHTML := exportDocument(name, renderExportBody(assets, id, markdown, dark), dark)
+			docHTML := exportDocumentWith(name, renderExportBodyWith(assets, id, markdown, theme, cfg), theme, cfg)
 			err = workspace.WriteHTML(target, docHTML)
 		}
 		a.exportDone(target, err)
@@ -736,7 +884,7 @@ func writeExportPDF(target string, pdf []byte) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(target), ".leafmark-*.pdf.tmp")
+	f, err := os.CreateTemp(filepath.Dir(target), ".lmd-*.pdf.tmp")
 	if err != nil {
 		return err
 	}
@@ -760,13 +908,21 @@ func writeExportPDF(target string, pdf []byte) error {
 	return os.Rename(tmp, target)
 }
 
-// exportPDF 用系统自带的网页引擎把导出的 HTML 排成 A4 页面。
+// exportPDF 弹出导出选项，确认后用系统网页引擎按选定主题与纸张排成 PDF。
 // 引擎只在导出期间以不可见窗口存在，主界面仍是原生绘制。
 func (a *nativeApp) exportPDF() {
 	if a.exporting {
 		return
 	}
-	dark := a.exportDark()
+	a.openExportDialog("pdf")
+}
+
+func (a *nativeApp) runExportPDF(cfg exporttheme.Config) {
+	if a.exporting {
+		return
+	}
+	cfg = cfg.Normalized()
+	theme := exporttheme.ResolveWithCustom(cfg, a.exportDark(), a.customExportThemes)
 	id, name, markdown, ok := a.exportSnapshot()
 	if !ok {
 		return
@@ -780,9 +936,9 @@ func (a *nativeApp) exportPDF() {
 			CreateDirectories: true,
 		})
 		if err == nil && target != "" {
-			docHTML := exportDocument(name, renderExportBody(assets, id, markdown, dark), dark)
+			docHTML := exportDocumentWith(name, renderExportBodyWith(assets, id, markdown, theme, cfg), theme, cfg)
 			var pdf []byte
-			if pdf, err = renderPDF(docHTML); err == nil {
+			if pdf, err = renderPDFWith(docHTML, cfg); err == nil {
 				err = writeExportPDF(target, pdf)
 			}
 		}
@@ -806,12 +962,22 @@ func (a *nativeApp) exportDone(target string, err error) {
 	a.update(func() { a.setExportNotice(target, err) })
 }
 
-// renderPDF 在不可见的网页窗口里加载 HTML 并打印成 PDF。须在后台协程调用。
+// renderPDF 在不可见的网页窗口里加载 HTML 并打印成默认 A4 PDF。须在后台协程调用。
 func renderPDF(docHTML string) ([]byte, error) {
+	return renderPDFWith(docHTML, exporttheme.DefaultConfig())
+}
+
+// renderPDFWith 按指定纸张、方向与边距在不可见网页窗口里排版打印 PDF。须在后台协程调用。
+func renderPDFWith(docHTML string, cfg exporttheme.Config) ([]byte, error) {
+	cfg = cfg.Normalized()
+	winW, winH := cfg.WindowSizePX()
+	pageW, pageH := cfg.PageSizeInches()
+	hMargin := cfg.MarginInches()
+	vMargin := cfg.VerticalMarginInches()
 	var page *mygo.Window
 	loaded := make(chan error, 2)
 	mygo.RunOnMain(func() {
-		page = mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 794, Height: 1123})
+		page = mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: winW, Height: winH})
 		if page == nil {
 			loaded <- errors.New("无法创建导出窗口")
 			return
@@ -832,7 +998,12 @@ func renderPDF(docHTML string) ([]byte, error) {
 	case <-time.After(20 * time.Second):
 		return nil, errors.New("排版导出内容超时")
 	}
-	pdf, err := page.Page().PrintToPDF(mygo.PDFOptions{PageSize: mygo.PageA4, Background: true, Margins: &mygo.Margins{Top: 0.6, Right: 0.6, Bottom: 0.6, Left: 0.6}})
+	pdf, err := page.Page().PrintToPDF(mygo.PDFOptions{
+		PageSize:   mygo.PageSize{Width: pageW, Height: pageH},
+		Landscape:  cfg.Landscape,
+		Background: true,
+		Margins:    &mygo.Margins{Top: vMargin, Right: hMargin, Bottom: vMargin, Left: hMargin},
+	})
 	if err != nil {
 		return nil, err
 	}

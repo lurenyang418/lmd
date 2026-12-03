@@ -8,14 +8,15 @@ import (
 
 // Style 是绘制用的字体与颜色，由调用方按主题传入。留空的颜色取浅色纸面的默认值。
 type Style struct {
-	Font      ui.Font  // 节点与连线标签的字体
-	Text      ui.Color // 文字
-	NodeFill  ui.Color
-	NodeLine  ui.Color
-	Edge      ui.Color
-	LabelFill ui.Color // 连线标签的底色，盖住连线；也当作图表所在纸面的颜色
-	GroupFill ui.Color // subgraph 底色
-	GroupLine ui.Color
+	Font       ui.Font  // 节点与连线标签的字体
+	Text       ui.Color // 文字
+	NodeFill   ui.Color
+	NodeLine   ui.Color
+	Edge       ui.Color
+	LabelFill  ui.Color // 连线标签的底色，盖住连线；也当作图表所在纸面的颜色
+	GroupFill  ui.Color // subgraph 底色
+	GroupLine  ui.Color
+	Monochrome bool // 为真时饼图、备注与关键任务使用灰度高对比色板，适合黑白打印
 }
 
 // withDefaults 补全留空的字号与颜色。

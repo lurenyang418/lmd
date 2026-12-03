@@ -445,7 +445,7 @@ func atomicWrite(path string, raw []byte) error {
 		return err
 	}
 	// 在相同目录写临时文件并替换，避免中断时留下半个 Markdown 文件。
-	f, err := os.CreateTemp(filepath.Dir(path), ".leafmark-*.tmp")
+	f, err := os.CreateTemp(filepath.Dir(path), ".lmd-*.tmp")
 	if err != nil {
 		return err
 	}

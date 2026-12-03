@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"leafmark/internal/documents"
+	"leafmark/internal/exporttheme"
 )
 
 const (
@@ -46,9 +47,12 @@ type sessionFile struct {
 	raw          []byte
 }
 
-// nativeDataDir 是原生草稿和设置的目录。LEAFMARK_NATIVE_DATA_DIR 优先，
+// nativeDataDir 是原生草稿和设置的目录。LMD_NATIVE_DATA_DIR（及兼容的 LEAFMARK_NATIVE_DATA_DIR）优先，
 // 验证启动时指向独立目录，避免读写用户自己的恢复文件。
 func nativeDataDir() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("LMD_NATIVE_DATA_DIR")); dir != "" {
+		return dir, nil
+	}
 	if dir := strings.TrimSpace(os.Getenv("LEAFMARK_NATIVE_DATA_DIR")); dir != "" {
 		return dir, nil
 	}
@@ -56,7 +60,7 @@ func nativeDataDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "Leafmark"), nil
+	return filepath.Join(dir, "lmd"), nil
 }
 
 var nativeRecoveryGeneration atomic.Uint64
@@ -64,6 +68,46 @@ var nativeRecoveryMu sync.Mutex
 
 var nativeSettingsGeneration atomic.Uint64
 var nativeSettingsMu sync.Mutex
+
+var customThemesGeneration atomic.Uint64
+var customThemesMu sync.Mutex
+
+func loadCustomExportThemes() []exporttheme.Theme {
+	dir, err := nativeDataDir()
+	if err != nil {
+		return nil
+	}
+	list, err := exporttheme.LoadCustomThemes(dir)
+	if err != nil {
+		log.Printf("读取自定义导出主题失败：%v", err)
+		return nil
+	}
+	return list
+}
+
+func writeCustomThemesVersionIn(dir string, themes []exporttheme.Theme, ticket uint64) error {
+	customThemesMu.Lock()
+	defer customThemesMu.Unlock()
+	if ticket != customThemesGeneration.Load() {
+		return nil
+	}
+	return exporttheme.SaveCustomThemes(dir, themes)
+}
+
+func (a *nativeApp) persistCustomExportThemes() {
+	snapshot := append([]exporttheme.Theme(nil), a.customExportThemes...)
+	dir, err := nativeDataDir()
+	if err != nil {
+		log.Printf("保存自定义导出主题失败：%v", err)
+		return
+	}
+	ticket := customThemesGeneration.Add(1)
+	a.writes.Go(func() {
+		if err := writeCustomThemesVersionIn(dir, snapshot, ticket); err != nil {
+			log.Printf("保存自定义导出主题失败：%v", err)
+		}
+	})
+}
 
 func writeNativeRecoveryVersion(drafts []nativeDraft, ticket uint64) error {
 	dir, err := nativeDataDir()

@@ -475,3 +475,30 @@ func TestDiagramKindsRejectBadAndHostileInput(t *testing.T) {
 		t.Fatalf("点击结果错误：%+v %v", h, ok)
 	}
 }
+
+
+func TestMonochromeStyleAvoidsChromaticPalette(t *testing.T) {
+	style := Style{
+		Text:       ui.Hex("#111111"),
+		LabelFill:  ui.Hex("#ffffff"),
+		NodeFill:   ui.Hex("#ffffff"),
+		NodeLine:   ui.Hex("#333333"),
+		Edge:       ui.Hex("#333333"),
+		GroupFill:  ui.Hex("#fafafa"),
+		GroupLine:  ui.Hex("#999999"),
+		Monochrome: true,
+	}
+	for _, src := range []string{
+		"pie title 分布\n\"甲\" : 40\n\"乙\" : 60",
+		"sequenceDiagram\nA->>B: 请求\nNote right of B: 备注",
+		"gantt\ndateFormat YYYY-MM-DD\nsection 阶段\n关键任务 :crit, a1, 2026-01-01, 3d",
+	} {
+		g := mustParse(t, src)
+		svg := g.SVG(style, 640)
+		for _, chromatic := range []string{"#2a78d6", "#eb6834", "#d03b3b", "#e9c46a"} {
+			if strings.Contains(strings.ToLower(svg), chromatic) {
+				t.Fatalf("单色模式不应输出彩色 %s：%s", chromatic, svg)
+			}
+		}
+	}
+}

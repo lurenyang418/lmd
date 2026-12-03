@@ -89,8 +89,25 @@ func (a *nativeApp) viewTitleBar(c *ui.Context, bar ui.TitleBar) {
 		if nativeIconButton(c, "plus", "新建文档").Shrink(0).Clicked() {
 			a.command("new")
 		}
+		nativeIconButton(c, "download", "导出文档").Shrink(0).Menu(a.exportMenu)
 		nativeIconButton(c, "ellipsis", "更多操作").Shrink(0).Menu(a.actionMenu)
 	})
+}
+
+func (a *nativeApp) exportMenu(m *ui.Menu) {
+	if m.Item("导出 HTML…").Chosen() {
+		a.command("export-html")
+	}
+	if m.Item("导出 PDF…").Chosen() {
+		a.command("export-pdf")
+	}
+	m.Separator()
+	if m.Item("在浏览器中预览").Chosen() {
+		a.previewExport(a.settings.Export)
+	}
+	if m.Item("导出设置…").Chosen() {
+		a.settingsOn, a.settingsSection = true, "export"
+	}
 }
 func (a *nativeApp) actionMenu(m *ui.Menu) {
 	choose := func(items []struct{ id, label string }) {
@@ -107,13 +124,7 @@ func (a *nativeApp) actionMenu(m *ui.Menu) {
 	choose([]struct{ id, label string }{{"new", "新建文档"}, {"open", "打开文件…"}, {"folder", "打开文件夹…"}})
 	m.Separator()
 	choose([]struct{ id, label string }{{"save", "保存文档"}, {"save-as", "另存为…"}, {"reload", "从磁盘重新加载"}, {"close-tab", "关闭标签"}})
-	m.Submenu("导出", func(m *ui.Menu) {
-		for _, item := range []struct{ id, label string }{{"export-html", "导出 HTML…"}, {"export-pdf", "导出 PDF…"}, {"export-markdown", "导出 Markdown 副本…"}} {
-			if m.Item(item.label).Chosen() {
-				a.command(item.id)
-			}
-		}
-	})
+	m.Submenu("导出", a.exportMenu)
 	m.Separator()
 	choose([]struct{ id, label string }{{"find", "查找"}})
 	source := "切换到源码模式"
@@ -147,6 +158,12 @@ func (a *nativeApp) actionMenu(m *ui.Menu) {
 		}
 	})
 	m.Separator()
+	if m.Item("命令面板").Chosen() {
+		a.command("command-palette")
+	}
+	if m.Item("快捷键速查").Chosen() {
+		a.command("shortcut-help")
+	}
 	if m.Item("设置").Chosen() {
 		a.command("settings")
 	}
@@ -214,8 +231,8 @@ func (a *nativeApp) viewSidebar(c *ui.Context) {
 		}
 		// 侧栏外边距 8 加行高的一半正好落在标题栏中线 26 上；固定高度不随窗口变矮而压缩，按钮不会上移。
 		ui.Row(c).Height(nativeTitleBarHeight-16).Shrink(0).Margin(0, -6, 0, 0).Padding(0, 0, 0, brandLeft).Gap(7).AlignItems(ui.Center).DragWindow().Children(func() {
-			ui.Icon(c, nativeIcons["leaf"]).Size(scaled(c, 15), scaled(c, 15)).Shrink(0).TextColor(c.Theme().TextMuted)
-			ui.Text(c, "叶笺").FontSize(scaled(c, 13)).FontWeight(600).TextColor(c.Theme().Text).SingleLine()
+			ui.Icon(c, nativeIcons["square-pen"]).Size(scaled(c, 15), scaled(c, 15)).Shrink(0).TextColor(c.Theme().TextMuted)
+			ui.Text(c, "lmd").FontSize(scaled(c, 13)).FontWeight(600).TextColor(c.Theme().Text).SingleLine()
 			ui.Spacer(c)
 			if nativeIconButton(c, "panel-left", "收起侧栏").Shrink(0).Clicked() {
 				a.command("sidebar")
@@ -404,80 +421,62 @@ func nativeBlockRunes(b richtext.Block) int {
 	return n
 }
 
-const nativeOutlineGap float32 = 6
+const (
+	nativeOutlineGap       float32 = 2
+	nativeOutlineRowHeight float32 = 34
+)
 
-type nativeOutlineVein struct {
-	mainX, top, bottom, center, tipX float32
+type nativeOutlineRail struct {
+	railX, top, bottom, barTop, barBottom float32
 }
 
-func nativeOutlineTip(level int) float32 {
-	return 24 + float32(max(1, min(level, 6))-1)*12
+// nativeOutlineIndent 按标题级别给出紧凑缩进，把更多横向空间留给标题文字。
+func nativeOutlineIndent(level int) float32 {
+	return 16 + float32(max(1, min(level, 6))-1)*10
 }
 
-// 外层矩形包含按钮下方的间距，主脉在相邻容器的边界相接；中点只取实际按钮高度。
-func nativeOutlineVeinGeometry(r ui.Rect, level int, first, last bool) nativeOutlineVein {
-	center := r.Y + max(0, r.H-nativeOutlineGap)/2
-	v := nativeOutlineVein{mainX: r.X + 10, top: r.Y, bottom: r.Y + r.H, center: center, tipX: r.X + nativeOutlineTip(level)}
+// nativeOutlineRailGeometry 计算垂直导轨与当前章节高亮竖条的几何位置。
+func nativeOutlineRailGeometry(r ui.Rect, first, last bool) nativeOutlineRail {
+	rowH := max(0, r.H-nativeOutlineGap)
+	barInset := max(4, rowH*0.22)
+	g := nativeOutlineRail{
+		railX:     r.X + 6,
+		top:       r.Y,
+		bottom:    r.Y + r.H,
+		barTop:    r.Y + barInset,
+		barBottom: r.Y + rowH - barInset,
+	}
 	if first {
-		v.top = center
+		g.top = r.Y + barInset
 	}
 	if last {
-		v.bottom = center
+		g.bottom = r.Y + rowH - barInset
 	}
-	return v
+	return g
 }
 
-func nativeDrawOutlineVein(p *ui.Painter, r ui.Rect, level int, first, last, active bool, muted, accent ui.Color) {
-	v := nativeOutlineVeinGeometry(r, level, first, last)
-	if v.bottom > v.top {
-		p.Line(v.mainX, v.top, v.mainX, v.bottom, 1, muted.Alpha(.25))
+func nativeDrawOutlineRail(p *ui.Painter, r ui.Rect, first, last, active bool, muted, accent ui.Color) {
+	g := nativeOutlineRailGeometry(r, first, last)
+	if g.bottom > g.top {
+		p.Line(g.railX, g.top, g.railX, g.bottom, 1, muted.Alpha(.2))
 	}
-	ink, radius := muted.Alpha(.3), float32(1.3)
-	if active {
-		ink, radius = accent, 2.2
+	if active && g.barBottom > g.barTop {
+		p.Fill(ui.Rect{X: g.railX - 1, Y: g.barTop, W: 2, H: g.barBottom - g.barTop}, accent, 1)
 	}
-	var branch, dot ui.Path
-	branch.MoveTo(v.mainX, v.center).CubeTo(v.mainX+3, v.center+6, v.tipX-7, v.center, v.tipX, v.center)
-	p.StrokePath(&branch, 1, ink)
-	dot.Circle(v.tipX, v.center, radius)
-	p.FillPath(&dot, ink)
-}
-
-// 叶形只用于侧栏空状态，轮廓、主脉、四对侧脉和叶柄共用低对比的主题中性色。
-func nativeDrawEmptyLeaf(p *ui.Painter, r ui.Rect, ink ui.Color) {
-	s := min(r.W, r.H) / 52
-	x, y := r.X+(r.W-52*s)/2, r.Y+(r.H-52*s)/2
-	var leaf ui.Path
-	leaf.MoveTo(x+13*s, y+40*s).
-		CubeTo(x+2*s, y+25*s, x+14*s, y+8*s, x+43*s, y+6*s).
-		CubeTo(x+46*s, y+28*s, x+32*s, y+43*s, x+13*s, y+40*s).Close()
-	leaf.MoveTo(x+10*s, y+47*s).QuadTo(x+19*s, y+25*s, x+43*s, y+6*s)
-	for _, vein := range [][5]float32{
-		{.3, 12, 33, 10, 27}, {.3, 22, 38, 29, 37},
-		{.48, 17, 25, 15, 19}, {.48, 28, 30, 37, 28},
-		{.66, 24, 18, 23, 12}, {.66, 35, 22, 41, 20},
-		{.82, 32, 11, 32, 8}, {.82, 39, 14, 43, 13},
-	} {
-		// 从主脉二次曲线的采样点分叉，避免侧脉与主脉之间出现缝隙。
-		t := vein[0]
-		vx, vy := 10+18*t+15*t*t, 47-44*t+3*t*t
-		leaf.MoveTo(x+vx*s, y+vy*s).QuadTo(x+vein[1]*s, y+vein[2]*s, x+vein[3]*s, y+vein[4]*s)
-	}
-	p.StrokePath(&leaf, 1, ink.Alpha(.3))
 }
 
 func nativeEmptyOutline(c *ui.Context) {
-	ui.Column(c).FillWidth().Padding(24, 0, 8, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).FillWidth().Padding(28, 0, 8, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		ink := c.Theme().TextMuted
-		ui.Box(c).Size(52, 52).Shrink(0).Label("大纲空状态叶子").Draw(func(p *ui.Painter, r ui.Rect) {
-			nativeDrawEmptyLeaf(p, r, ink)
+		ui.Box(c).Size(36, 36).Shrink(0).Radius(10).Background(c.Theme().Surface).Center().Label("大纲空状态图标").Children(func() {
+			ui.Icon(c, nativeIcons["list"]).Size(18, 18).TextColor(ink.Alpha(.55))
 		})
 		ui.Text(c, "文档中的标题会显示在这里").FontSize(scaled(c, 11)).TextColor(ink).TextAlign(ui.Center).FillWidth()
 	})
 }
 
 func (a *nativeApp) viewOutline(c *ui.Context) {
-	ui.Text(c, "当前文档").FontSize(scaled(c, 10)).TextColor(c.Theme().TextMuted).LetterSpacing(1.2).Padding(8, 4, 10, 4)
+	ui.Text(c, "当前文档").FontSize(scaled(c, 10)).TextColor(c.Theme().TextMuted).LetterSpacing(1.2).Padding(8, 4, 8, 4)
 	tab := a.active()
 	if tab == nil || tab.editor == nil {
 		return
@@ -503,21 +502,31 @@ func (a *nativeApp) viewOutline(c *ui.Context) {
 	for i, h := range headings {
 		muted, accent := c.Theme().TextMuted, c.Theme().Accent
 		ui.Box(c.Key(fmt.Sprintf("heading:%d", h.at))).FillWidth().DrawOver(func(p *ui.Painter, r ui.Rect) {
-			nativeDrawOutlineVein(p, r, h.level, i == 0, i == len(headings)-1, i == active, muted, accent)
+			nativeDrawOutlineRail(p, r, i == 0, i == len(headings)-1, i == active, muted, accent)
 		}).Children(func() {
-			b := ui.ButtonBase(c).FillWidth().Height(scaled(c, 39)).Margin(0, 0, nativeOutlineGap, 0).Padding(8, 8, 8, nativeOutlineTip(h.level)+9).Radius(10).Justify(ui.Start).Label("大纲：" + h.text).TextColor(muted).Cursor(ui.CursorPointer)
+			indent := nativeOutlineIndent(h.level)
+			textColor := muted
+			fontSize := float32(12)
+			weight := 400
+			switch {
+			case h.level == 1:
+				fontSize = 12.5
+				weight = 500
+				textColor = c.Theme().Text.Mix(muted, .2)
+			case h.level >= 3:
+				fontSize = 11.5
+				textColor = muted.Alpha(.9)
+			}
+			b := ui.ButtonBase(c).FillWidth().Height(scaled(c, nativeOutlineRowHeight)).Margin(0, 0, nativeOutlineGap, 0).Padding(6, 8, 6, indent).Radius(8).Justify(ui.Start).Label("大纲：" + h.text).TextColor(textColor).Cursor(ui.CursorPointer)
 			if i == active {
-				b.Background(accent.Alpha(.06)).TextColor(c.Theme().Text).FontWeight(500)
+				b.Background(accent.Alpha(.08)).TextColor(c.Theme().Text).FontWeight(600)
 			} else if b.Hovered() {
 				b.Background(c.Theme().Surface)
+			} else if weight != 400 {
+				b.FontWeight(weight)
 			}
-			b.Gap(6).Children(func() {
-				// 层级小标与叶脉并存：侧脉表达层次，小标直接写明标题级别。
-				level := ui.Textf(c, "H%d", h.level).FontSize(scaled(c, 9)).Shrink(0).TextColor(muted.Alpha(.8))
-				if i == active {
-					level.TextColor(accent)
-				}
-				ui.Text(c, h.text).FontSize(scaled(c, 12)).SingleLine().Grow(1).MinWidth(0)
+			b.Children(func() {
+				ui.Text(c, h.text).FontSize(scaled(c, fontSize)).SingleLine().Grow(1).MinWidth(0)
 			})
 			if b.Clicked() {
 				tab.editor.SetSelection(h.at, h.at)
@@ -742,7 +751,11 @@ func (a *nativeApp) viewFind(c *ui.Context) {
 			a.runFind()
 		}
 		// 替换框是文本输入，保持文本光标；阅读模式下不能替换，也不暗示可点击。
-		ui.TextInput(c, &a.replaceText).Label("替换为").Placeholder("替换为").Height(scaled(c, 30)).Grow(1).MinWidth(0)
+		replaceField := ui.TextInput(c, &a.replaceText).Label("替换为").Placeholder("替换为").Height(scaled(c, 30)).Grow(1).MinWidth(0)
+		if a.findFocusReplace {
+			replaceField.AutoFocus()
+			a.findFocusReplace = false
+		}
 		replace := func(label string, all bool) {
 			button := nativeTextButton(c, label)
 			if a.reading {

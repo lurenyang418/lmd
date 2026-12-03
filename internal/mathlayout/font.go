@@ -18,7 +18,7 @@ import (
 )
 
 // Family 是内嵌数学字体注册给 MyGo 的字体族名。
-const Family = "Leafmark Math"
+const Family = "lmd Math"
 
 //go:embed fonts/STIXTwoMath-Regular.otf
 var fontData []byte

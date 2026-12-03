@@ -324,7 +324,7 @@ func TestNativeViewShowsFindAndSettings(t *testing.T) {
 	if err := view.Click("外观"); err != nil {
 		t.Fatal(err)
 	}
-	if !view.HasText("跟随系统") || !view.HasText("Leafmark 深色") {
+	if !view.HasText("跟随系统") || !view.HasText("lmd 深色") {
 		t.Fatal("设置没有出现主题选项")
 	}
 	if err := view.Click("浅色"); err != nil {

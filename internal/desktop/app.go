@@ -32,7 +32,7 @@ func Run() {
 			log.Printf("加载原生字体失败：%v", err)
 		}
 		opts := mygo.WindowOptions{
-			Title: "Leafmark · 叶笺", Width: 1200, Height: 900,
+			Title: "lmd", Width: 1200, Height: 900,
 			MinWidth: 760, MinHeight: 560, StateKey: "main",
 			TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: nativeTitleBarHeight,
 			BackgroundColor: "light-dark(" + nativeLightPaper + ", " + nativeDarkPaper + ")",

@@ -14,30 +14,29 @@ import (
 	"leafmark/internal/workspace"
 )
 
-func TestNativeOutlineVeinGeometry(t *testing.T) {
-	for _, height := range []float32{31.2, 39, 62.4, 72.8} {
+func TestNativeOutlineRailGeometry(t *testing.T) {
+	for _, height := range []float32{28, nativeOutlineRowHeight, 51, 59.5} {
 		rows := []ui.Rect{{X: 24, Y: 117, W: 216, H: height + nativeOutlineGap}}
 		for i := 1; i < 3; i++ {
 			previous := rows[i-1]
 			rows = append(rows, ui.Rect{X: previous.X, Y: previous.Y + previous.H, W: previous.W, H: previous.H})
 		}
-		var previous nativeOutlineVein
+		var previous nativeOutlineRail
 		for i, row := range rows {
-			v := nativeOutlineVeinGeometry(row, i+1, i == 0, i == len(rows)-1)
-			if math.Abs(float64(v.center-(row.Y+height/2))) > .001 {
-				t.Fatalf("叶脉应对齐实际按钮中点：高度 %v，几何 %+v", height, v)
+			g := nativeOutlineRailGeometry(row, i == 0, i == len(rows)-1)
+			if g.barBottom <= g.barTop {
+				t.Fatalf("高亮竖条高度无效：%+v", g)
 			}
-			if i == 0 && v.top != v.center || i == len(rows)-1 && v.bottom != v.center {
-				t.Fatalf("首尾主脉应止于标题中点：%+v", v)
+			if i == 0 && g.top != g.barTop || i == len(rows)-1 && g.bottom != g.barBottom {
+				t.Fatalf("首尾导轨应与高亮竖条起止对齐：%+v", g)
 			}
-			if i > 0 && (v.top != previous.bottom || v.mainX != previous.mainX || v.tipX <= previous.tipX) {
-				t.Fatalf("主脉应连续且深层侧脉更长：%+v → %+v", previous, v)
+			if i > 0 && (g.top != previous.bottom || g.railX != previous.railX) {
+				t.Fatalf("垂直导轨应连续对齐：%+v → %+v", previous, g)
 			}
-			previous = v
+			previous = g
 		}
-		single := nativeOutlineVeinGeometry(rows[0], 1, true, true)
-		if single.top != single.bottom || single.top != single.center {
-			t.Fatalf("单个标题不应留下悬空主脉：%+v", single)
+		if nativeOutlineIndent(2) <= nativeOutlineIndent(1) || nativeOutlineIndent(3) <= nativeOutlineIndent(2) {
+			t.Fatal("深层标题缩进应逐级递增")
 		}
 	}
 }
@@ -52,7 +51,7 @@ func (e *outlineSelectionEditor) SetSelection(start, end int) {
 	e.at = start
 }
 
-func TestNativeOutlineVeinsKeepNavigationAndSpacing(t *testing.T) {
+func TestNativeOutlineRailKeepsNavigationAndSpacing(t *testing.T) {
 	app, _ := newTestApp(t)
 	useStubEditors(t)
 	markdown := "# 根\n\n正文\n\n## 分枝\n\n正文\n\n###### 末梢\n"
@@ -69,14 +68,14 @@ func TestNativeOutlineVeinsKeepNavigationAndSpacing(t *testing.T) {
 			label := "大纲：" + h.text
 			row, ok := view.Find(label)
 			if !ok {
-				t.Fatalf("叶脉大纲缺少原有按钮 %q", label)
+				t.Fatalf("大纲缺少原有按钮 %q", label)
 			}
 			if i > 0 && math.Abs(float64(row.Y-(previous.Y+previous.H+nativeOutlineGap))) > .01 {
-				t.Fatalf("主脉容器必须覆盖实际行间距：%+v → %+v", previous, row)
+				t.Fatalf("导轨容器必须覆盖实际行间距：%+v → %+v", previous, row)
 			}
 			text, ok := view.Find(h.text)
-			if !ok || text.X <= row.X+nativeOutlineTip(h.level) || text.X+text.W > row.X+row.W {
-				t.Fatalf("标题文字应位于叶脉末端之后且保持在按钮内：%+v %+v", row, text)
+			if !ok || text.X < row.X+nativeOutlineIndent(h.level)-1 || text.X+text.W > row.X+row.W {
+				t.Fatalf("标题文字应按层级缩进并保持在按钮内：%+v %+v", row, text)
 			}
 			if err := view.Click(label); err != nil {
 				t.Fatal(err)
@@ -89,7 +88,7 @@ func TestNativeOutlineVeinsKeepNavigationAndSpacing(t *testing.T) {
 	}
 }
 
-func TestNativeOutlineEmptyLeafIsCentered(t *testing.T) {
+func TestNativeOutlineEmptyStateIsCentered(t *testing.T) {
 	app, _ := newTestApp(t)
 	useStubEditors(t)
 	app.adopt(app.files.Current(), "没有标题的正文")
@@ -97,13 +96,13 @@ func TestNativeOutlineEmptyLeafIsCentered(t *testing.T) {
 	for _, size := range []float32{15, 28} {
 		app.setFont(size)
 		view.Frame()
-		leaf, found := view.Find("大纲空状态叶子")
+		icon, found := view.Find("大纲空状态图标")
 		text, textFound := view.Find("文档中的标题会显示在这里")
-		if !found || !textFound || leaf.W < 48 || leaf.W > 56 || math.Abs(float64(leaf.H-leaf.W)) > .01 || leaf.Y+leaf.H >= text.Y {
-			t.Fatalf("空状态叶子应在原有文案上方且尺寸克制：%+v %+v", leaf, text)
+		if !found || !textFound || icon.W < 32 || icon.W > 40 || math.Abs(float64(icon.H-icon.W)) > .01 || icon.Y+icon.H >= text.Y {
+			t.Fatalf("空状态图标应在原有文案上方且尺寸克制：%+v %+v", icon, text)
 		}
-		if math.Abs(float64((leaf.X+leaf.W/2)-(text.X+text.W/2))) > .01 {
-			t.Fatalf("叶子与文案应水平居中：%+v %+v", leaf, text)
+		if math.Abs(float64((icon.X+icon.W/2)-(text.X+text.W/2))) > .01 {
+			t.Fatalf("图标与文案应水平居中：%+v %+v", icon, text)
 		}
 	}
 }
@@ -134,7 +133,7 @@ func TestNativeVisualRestoresCompactChrome(t *testing.T) {
 	if !ok || side.X != 8 || side.Y != 8 || side.W != sidebarDefaultWidth-16 || side.H != 744 {
 		t.Fatalf("浮动侧栏尺寸不符：%+v", side)
 	}
-	if !view.HasText("大纲：山中来信") || !view.HasText("叶笺") || !view.HasText("UTF-8") {
+	if !view.HasText("大纲：山中来信") || !view.HasText("lmd") || !view.HasText("UTF-8") {
 		t.Fatal("原版大纲、品牌或状态栏缺失")
 	}
 	if view.HasText("加粗") || view.HasText("保存文档") {
@@ -168,7 +167,7 @@ func TestNativeVisualNarrowWindowKeepsActionsInBounds(t *testing.T) {
 	if _, ok := view.Find("文档导航"); ok {
 		t.Fatal("窄窗口应收起侧栏，保留正文空间")
 	}
-	for _, label := range []string{"新建文档", "更多操作", "展开侧栏", "状态栏"} {
+	for _, label := range []string{"新建文档", "导出文档", "更多操作", "展开侧栏", "状态栏"} {
 		r, ok := view.Find(label)
 		if !ok || r.X < 0 || r.Y < 0 || r.X+r.W > 480 || r.Y+r.H > 600 {
 			t.Fatalf("窄窗口操作溢出：%s %+v", label, r)
@@ -296,7 +295,7 @@ func TestNativeFontSizeScalesWholeInterface(t *testing.T) {
 	measure := func() map[string]ui.Rect {
 		view.Frame()
 		out := map[string]ui.Rect{}
-		for _, label := range []string{"叶笺", tab, "UTF-8", "状态栏", "大纲：山中来信"} {
+		for _, label := range []string{"lmd", tab, "UTF-8", "状态栏", "大纲：山中来信"} {
 			r, ok := view.Find(label)
 			if !ok {
 				t.Fatalf("界面缺少 %s", label)
@@ -306,12 +305,12 @@ func TestNativeFontSizeScalesWholeInterface(t *testing.T) {
 		return out
 	}
 	base := measure()
-	if base["状态栏"].H != 34 || base["大纲：山中来信"].H != 39 {
+	if base["状态栏"].H != 34 || base["大纲：山中来信"].H != nativeOutlineRowHeight {
 		t.Fatalf("默认字号下界面应保持设计尺寸：%+v", base)
 	}
 	app.setFont(24)
 	large := measure()
-	for _, label := range []string{"叶笺", "UTF-8", "状态栏", "大纲：山中来信"} {
+	for _, label := range []string{"lmd", "UTF-8", "状态栏", "大纲：山中来信"} {
 		if got, want := large[label].H/base[label].H, float32(24)/uiBaseFontSize; got < want-.05 || got > want+.05 {
 			t.Fatalf("%s 应随字号放大到 %.2f 倍，得到 %.2f", label, want, got)
 		}

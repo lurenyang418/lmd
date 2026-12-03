@@ -71,7 +71,7 @@ func New() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewAt(filepath.Join(dir, "Leafmark"))
+	return NewAt(filepath.Join(dir, "lmd"))
 }
 
 // NewAt 支持测试使用独立的数据目录，正常应用应使用 New。
@@ -546,7 +546,7 @@ func WriteHTML(path, html string) error {
 	return atomicWrite(path, []byte(html), mode)
 }
 func atomicWrite(path string, raw []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".leafmark-*.tmp")
+	f, err := os.CreateTemp(filepath.Dir(path), ".lmd-*.tmp")
 	if err != nil {
 		return err
 	}

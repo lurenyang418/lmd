@@ -264,7 +264,7 @@ func TestAtomicHTMLAndRejectLinks(t *testing.T) {
 	}
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".leafmark-") {
+		if strings.HasPrefix(entry.Name(), ".lmd-") {
 			t.Fatal("临时文件未清理")
 		}
 	}

@@ -1,15 +1,9 @@
 {
-  "name": "Leafmark",
-  "identifier": "dev.leafmark.app",
+  "name": "lmd",
+  "identifier": "dev.lmd.app",
   "version": "0.0.0-dev",
   "out": "build",
   "i18n": { "dir": "internal/locales", "source": "zh-Hans" },
-  "updates": {
-    "github": "KevinXC5/leafmark",
-    "publicKey": "arFeLNqUcZDj4bjo7f1FiZ3ndod0Ghgu6B15b/BKUH8=",
-    "deltas": 3,
-    "changelog": ".github/release-notes.md"
-  },
   "fileAssociations": [
     { "ext": ["md", "markdown"], "name": "Markdown 文档", "role": "Editor" }
   ]

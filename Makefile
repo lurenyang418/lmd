@@ -1,4 +1,4 @@
-# Leafmark 的开发入口。全部命令只依赖 Go 工具链；MyGo 命令行由 go.mod 的 tool 指令固定版本。
+# lmd 的开发入口。全部命令只依赖 Go 工具链；MyGo 命令行由 go.mod 的 tool 指令固定版本。
 
 .PHONY: dev build build-local check check-release verify shots site doctor
 

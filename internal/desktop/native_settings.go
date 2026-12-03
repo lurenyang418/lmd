@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"leafmark/internal/exporttheme"
 	"leafmark/internal/nativeeditor"
 	"leafmark/internal/richtext"
 )
@@ -16,7 +17,7 @@ import (
 // settingsPalette 用三档文字和填充层次组织设置页，分类图标保留独立的低饱和色。
 type settingsPalette struct {
 	paper, fill, fillStrong, ink, muted, faint, accent, selected, quoteRule ui.Color
-	iconTiles                                                               [4]ui.Color
+	iconTiles                                                               [5]ui.Color
 }
 
 var (
@@ -32,10 +33,10 @@ func buildSettingsPalette(dark bool) settingsPalette {
 		ink: t.Text, muted: t.TextMuted, faint: t.TextMuted.Alpha(.75),
 		accent: t.Accent, selected: t.Accent.Alpha(.15).Over(t.Surface),
 		quoteRule: nativeeditor.QuoteRule(t),
-		iconTiles: [4]ui.Color{ui.Hex("#ad735c"), ui.Hex("#b08b50"), ui.Hex("#7c886a"), ui.Hex("#73818a")},
+		iconTiles: [5]ui.Color{ui.Hex("#ad735c"), ui.Hex("#b08b50"), ui.Hex("#8f7a65"), ui.Hex("#7c886a"), ui.Hex("#73818a")},
 	}
 	if dark {
-		p.iconTiles = [4]ui.Color{ui.Hex("#996a54"), ui.Hex("#957c50"), ui.Hex("#6e795e"), ui.Hex("#65757d")}
+		p.iconTiles = [5]ui.Color{ui.Hex("#996a54"), ui.Hex("#957c50"), ui.Hex("#7c6b5a"), ui.Hex("#6e795e"), ui.Hex("#65757d")}
 	}
 	return p
 }
@@ -55,18 +56,19 @@ func settingsColors(dark bool) settingsPalette {
 var settingsTabs = []struct{ id, label, icon, intro string }{
 	{"editor", "编辑器", "square-pen", "为自己的书写节奏，留一点空间。"},
 	{"appearance", "外观", "sun", "让每一份 Markdown，都有适合阅读的样子。"},
+	{"export", "导出", "download", "为导出的 HTML 与 PDF 选择独立的排版风格与页面设置。"},
 	{"shortcuts", "快捷键", "command", "当前快捷键绑定。"},
 	{"general", "通用", "sliders-horizontal", "管理书写习惯与本机数据。"},
 }
 
 func (a *nativeApp) closeSettings() {
-	a.settingsOn, a.shortcutOpen, a.confirmClear = false, false, ""
+	a.settingsOn, a.shortcutOpen, a.exportOpen, a.customThemeOpen, a.confirmClear = false, false, false, false, ""
 	a.persistSettings()
 }
 
 // viewSettings 是全窗口的设置页：左侧玻璃侧栏切换分类，右侧是该分类的选项。
 func (a *nativeApp) viewSettings(c *ui.Context) {
-	if !a.shortcutOpen && !a.updateOpen && c.Shortcut(0, ui.KeyEscape) {
+	if !a.shortcutOpen && !a.updateOpen && !a.exportOpen && !a.customThemeOpen && c.Shortcut(0, ui.KeyEscape) {
 		a.closeSettings()
 		return
 	}
@@ -111,6 +113,8 @@ func (a *nativeApp) viewSettings(c *ui.Context) {
 				switch settingsTabs[section].id {
 				case "appearance":
 					a.viewSettingsAppearance(c, p, narrow)
+				case "export":
+					a.viewSettingsExport(c, p)
 				case "shortcuts":
 					a.viewSettingsShortcuts(c, p)
 				case "general":
@@ -159,7 +163,7 @@ func (a *nativeApp) viewSettingsSidebar(c *ui.Context, p settingsPalette, sectio
 	}
 	side.Children(func() {
 		if !compact {
-			ui.Text(c, "Leafmark").FontSize(scaled(c, 22)).FontWeight(600).LetterSpacing(-.7).TextColor(p.ink).Margin(0, 12)
+			ui.Text(c, "lmd").FontSize(scaled(c, 22)).FontWeight(600).LetterSpacing(-.7).TextColor(p.ink).Margin(0, 12)
 			ui.Text(c, "设置").FontSize(scaled(c, 12)).TextColor(p.muted).Margin(7, 12, 28, 12)
 		}
 		tabs := ui.Column(c).Gap(6)
@@ -206,7 +210,7 @@ func (a *nativeApp) viewSettingsSidebar(c *ui.Context, p settingsPalette, sectio
 		ui.Spacer(c)
 		ui.Column(c).Padding(14, 12, 0, 12).Gap(8).Children(func() {
 			ui.Text(c, "留一点空间，给书写。").FontSize(scaled(c, 11)).TextColor(p.muted)
-			ui.Text(c, "Leafmark").FontSize(scaled(c, 10)).TextColor(p.muted)
+			ui.Text(c, "lmd").FontSize(scaled(c, 10)).TextColor(p.muted)
 		})
 		back := ui.ButtonBase(c).Margin(28, 0, 0, 0).Padding(8, 0, 0, 0).Gap(7).Justify(ui.Start).Label("返回书写").Cursor(ui.CursorPointer)
 		back.Children(func() {
@@ -422,7 +426,8 @@ func (a *nativeApp) viewSettingsEditor(c *ui.Context, p settingsPalette) {
 			})
 		}
 		theme := settingsThemeLabels[indexOf(settingsThemeIDs, a.settings.Theme)]
-		destination("外观", "Leafmark 主题 · 浅色 / 深色 / 跟随系统", "Leafmark · "+theme, "appearance", true)
+		destination("外观", "lmd 主题 · 浅色 / 深色 / 跟随系统", "lmd · "+theme, "appearance", true)
+		destination("导出", "独立的 HTML / PDF 导出主题与页面设置。", exporttheme.PresetNameWithCustom(a.settings.Export.Theme, a.customExportThemes), "export", false)
 		destination("快捷键", "查看并自定义书写快捷键。", "自定义", "shortcuts", false)
 	})
 }
@@ -440,9 +445,9 @@ func (a *nativeApp) viewSettingsAppearance(c *ui.Context, p settingsPalette, nar
 	previews.Children(func() {
 		for _, dark := range []bool{false, true} {
 			preview := settingsColors(dark)
-			name := "Leafmark 浅色"
+			name := "lmd 浅色"
 			if dark {
-				name = "Leafmark 深色"
+				name = "lmd 深色"
 			}
 			card := ui.Column(c.Key(name)).Grow(1).Basis(0).MinWidth(0).MinHeight(340).Padding(24).Gap(18).Radius(10).Background(preview.fill).Label(name + "预览")
 			// 跟随系统时突出当前实际生效的主题；抵消描边宽度以保持内容位置。
@@ -470,19 +475,150 @@ func (a *nativeApp) viewSettingsAppearance(c *ui.Context, p settingsPalette, nar
 }
 
 func (a *nativeApp) viewSettingsShortcuts(c *ui.Context, p settingsPalette) {
-	for _, item := range shortcutActions {
-		ui.Row(c.Key("shortcut:"+item.id)).FillWidth().Padding(14, 0).Gap(20).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, item.label).FontSize(scaled(c, 12)).TextColor(p.ink).Grow(1).MinWidth(0)
-			ui.Box(c).Padding(5, 7).Radius(4).Background(p.fillStrong).Children(func() {
-				ui.Text(c, *a.settings.Shortcuts.binding(item.id)).Font(sourceFontFamily).FontSize(scaled(c, 10)).TextColor(p.ink)
-			})
-		})
-	}
-	ui.Row(c).Margin(20, 0, 0, 0).Children(func() {
+	ui.Row(c).FillWidth().Margin(0, 0, 16, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		if settingsFilled(c, p, "自定义快捷键…").Clicked() {
 			a.shortcutOpen, a.shortcutAction = true, shortcutActions[0].id
 			a.shortcutCandidate, a.shortcutStatus, a.shortcutRecording = "", "", false
 		}
+		ui.SearchField(c, &a.shortcutQuery).Label("搜索快捷键").Placeholder("搜索动作或快捷键…").Height(scaled(c, 30)).Grow(1).MinWidth(0)
+	})
+	categories := []string{"文件操作", "查找与视图", "Markdown 格式", "导出"}
+	matched := 0
+	for _, cat := range categories {
+		category := cat
+		var items []int
+		for i, item := range shortcutActions {
+			if item.category != category {
+				continue
+			}
+			if shortcutMatches(a.shortcutQuery, item.label, item.category, *a.settings.Shortcuts.binding(item.id)) {
+				items = append(items, i)
+			}
+		}
+		if len(items) == 0 {
+			continue
+		}
+		matched += len(items)
+		settingsGroup(c, p, category, func() {
+			for _, idx := range items {
+				item := shortcutActions[idx]
+				actionID := item.id
+				b := ui.ButtonBase(c.Key("shortcut:"+actionID)).FillWidth().Padding(10, 0).Gap(16).AlignItems(ui.Center).Label("修改" + item.label + "快捷键").Cursor(ui.CursorPointer)
+				b.Children(func() {
+					ui.Text(c, item.label).FontSize(scaled(c, 12)).TextColor(p.ink).Grow(1).MinWidth(0)
+					ui.Box(c).Padding(4, 8).Radius(4).Background(p.fillStrong).Children(func() {
+						ui.Text(c, formatShortcutDisplay(*a.settings.Shortcuts.binding(actionID))).Font(sourceFontFamily).FontSize(scaled(c, 10)).TextColor(p.ink)
+					})
+				})
+				if b.Clicked() {
+					a.shortcutOpen, a.shortcutAction = true, actionID
+					a.shortcutCandidate, a.shortcutStatus, a.shortcutRecording = "", "", false
+				}
+			}
+		})
+	}
+	if matched == 0 {
+		ui.Text(c, "没有匹配的快捷键").FontSize(scaled(c, 12)).TextColor(p.muted).Padding(12, 0)
+	}
+}
+
+// viewShortcutHelpDialog 从统一快捷键注册表动态生成速查弹窗，支持实时搜索与跳转修改。
+func (a *nativeApp) viewShortcutHelpDialog(c *ui.Context) {
+	if !a.shortcutHelpOpen {
+		return
+	}
+	p := settingsColors(c.Theme().Dark)
+	ui.Modal(c, &a.shortcutHelpOpen, func() {
+		if mods, key, ok := parseShortcut(a.settings.Shortcuts.ShortcutHelp); ok && c.Shortcut(mods, key) {
+			a.shortcutHelpOpen = false
+			return
+		}
+		mod := "Ctrl"
+		if runtime.GOOS == "darwin" {
+			mod = "⌘"
+		}
+		ui.Text(c, "快捷键速查").Bold().FontSize(scaled(c, 20))
+		ui.Text(c, fmt.Sprintf("显示当前系统与自定义绑定（Mod 对应 %s），点击条目可前往修改。", mod)).FontSize(scaled(c, 12)).TextColor(p.muted)
+		ui.SearchField(c, &a.shortcutHelpQuery).Label("筛选速查快捷键").Placeholder("搜索命令或快捷键…").Width(500).Height(scaled(c, 32)).Margin(6, 0).AutoFocus()
+		ui.Scroll(c).Width(500).MinHeight(0).MaxHeight(360).Padding(0, 8, 8, 0).Children(func() {
+			categories := []string{"文件操作", "查找与视图", "Markdown 格式", "导出"}
+			matched := 0
+			for _, cat := range categories {
+				category := cat
+				var items []int
+				for i, item := range shortcutActions {
+					if item.category != category {
+						continue
+					}
+					if shortcutMatches(a.shortcutHelpQuery, item.label, item.category, *a.settings.Shortcuts.binding(item.id)) {
+						items = append(items, i)
+					}
+				}
+				if len(items) == 0 {
+					continue
+				}
+				matched += len(items)
+				settingsGroup(c, p, category, func() {
+					for _, idx := range items {
+						item := shortcutActions[idx]
+						actionID := item.id
+						b := ui.ButtonBase(c.Key("help:"+actionID)).FillWidth().Padding(8, 0).Gap(16).AlignItems(ui.Center).Label("速查：" + item.label).Cursor(ui.CursorPointer)
+						b.Children(func() {
+							ui.Text(c, item.label).FontSize(scaled(c, 12)).TextColor(p.ink).Grow(1).MinWidth(0)
+							ui.Box(c).Padding(3, 7).Radius(4).Background(p.fillStrong).Children(func() {
+								ui.Text(c, formatShortcutDisplay(*a.settings.Shortcuts.binding(actionID))).Font(sourceFontFamily).FontSize(scaled(c, 10)).TextColor(p.ink)
+							})
+						})
+						if b.Clicked() {
+							a.shortcutHelpOpen = false
+							a.settingsOn, a.settingsSection = true, "shortcuts"
+							a.shortcutOpen, a.shortcutAction = true, actionID
+							a.shortcutCandidate, a.shortcutStatus, a.shortcutRecording = "", "", false
+						}
+					}
+				})
+			}
+			// 固定编辑器内建快捷键（不参与自定义改键，仅作速查提示）。
+			fixed := []struct{ label, binding string }{
+				{"撤销", "Mod-z"},
+				{"重做", "Mod-Shift-z"},
+				{"在当前块后新建段落", "Mod-Enter"},
+				{"列表缩进 / 表格下一格", "Tab"},
+			}
+			var fixedHits []int
+			for i, item := range fixed {
+				if shortcutMatches(a.shortcutHelpQuery, item.label, "编辑器内建", item.binding) {
+					fixedHits = append(fixedHits, i)
+				}
+			}
+			if len(fixedHits) > 0 {
+				matched += len(fixedHits)
+				settingsGroup(c, p, "编辑器内建", func() {
+					for _, idx := range fixedHits {
+						item := fixed[idx]
+						ui.Row(c.Key("help-fixed:"+item.label)).FillWidth().Padding(8, 0).Gap(16).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, item.label).FontSize(scaled(c, 12)).TextColor(p.ink).Grow(1).MinWidth(0)
+							ui.Box(c).Padding(3, 7).Radius(4).Background(p.fillStrong).Children(func() {
+								ui.Text(c, formatShortcutDisplay(item.binding)).Font(sourceFontFamily).FontSize(scaled(c, 10)).TextColor(p.muted)
+							})
+						})
+					}
+				})
+			}
+			if matched == 0 {
+				ui.Text(c, "没有匹配的快捷键").FontSize(scaled(c, 12)).TextColor(p.muted).Padding(12, 0)
+			}
+		})
+		ui.Row(c).Width(500).Gap(8).AlignItems(ui.Center).Padding(8, 0, 0, 0).Children(func() {
+			if settingsLink(c, p, "前往快捷键设置").Clicked() {
+				a.shortcutHelpOpen = false
+				a.settingsOn, a.settingsSection = true, "shortcuts"
+			}
+			ui.Spacer(c)
+			if settingsFilled(c, p, "关闭").Clicked() {
+				a.shortcutHelpOpen = false
+			}
+		})
 	})
 }
 
@@ -505,7 +641,7 @@ func (a *nativeApp) viewSettingsGeneral(c *ui.Context, p settingsPalette) {
 			note = "新版本 " + status.Available + " 可供安装。"
 		}
 		settingsGroup(c, p, "软件更新", func() {
-			settingsRow(c, p, "Leafmark", "当前版本："+version, func() {
+			settingsRow(c, p, "lmd", "当前版本："+version, func() {
 				ui.Row(c).Shrink(0).Gap(14).AlignItems(ui.Center).Children(func() {
 					check := settingsLink(c, p, "检查更新")
 					if disabled := !status.Enabled || status.Installed || a.updateBusy; disabled {

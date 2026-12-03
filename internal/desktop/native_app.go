@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/documents"
+	"leafmark/internal/exporttheme"
 	"leafmark/internal/nativeeditor"
 	"leafmark/internal/workspace"
 )
@@ -58,12 +59,13 @@ type nativeSettings struct {
 	AutoSave     bool            `json:"autoSave"`
 	FocusMode    bool            `json:"focusMode"`
 	Typewriter   bool            `json:"typewriter"`
-	SidebarWidth float32         `json:"sidebarWidth"` // 侧栏宽度，含四周外边距
-	Shortcuts    nativeShortcuts `json:"shortcuts"`
+	SidebarWidth float32            `json:"sidebarWidth"` // 侧栏宽度，含四周外边距
+	Export       exporttheme.Config `json:"export"`
+	Shortcuts    nativeShortcuts    `json:"shortcuts"`
 }
 
 func defaultNativeSettings() nativeSettings {
-	return nativeSettings{Font: "newsreader", FontSize: 16, LineHeight: 1.4, ReadingWidth: "comfort", Theme: "system", AutoSave: true, SidebarWidth: sidebarDefaultWidth, Shortcuts: defaultNativeShortcuts()}
+	return nativeSettings{Font: "newsreader", FontSize: 16, LineHeight: 1.4, ReadingWidth: "comfort", Theme: "system", AutoSave: true, SidebarWidth: sidebarDefaultWidth, Export: exporttheme.DefaultConfig(), Shortcuts: defaultNativeShortcuts()}
 }
 
 // editorFonts 是四种正文字体的回退列表；空串表示编辑器内置的默认列表。
@@ -99,6 +101,7 @@ func (s nativeSettings) normalized() nativeSettings {
 	if s.SidebarWidth >= sidebarMinWidth && s.SidebarWidth <= sidebarMaxWidth {
 		out.SidebarWidth = float32(int(s.SidebarWidth + .5))
 	}
+	out.Export = s.Export.Normalized()
 	out.Shortcuts = checkedShortcuts(s.Shortcuts)
 	return out
 }
@@ -152,11 +155,12 @@ type nativeApp struct {
 
 	settings    nativeSettings
 	settingsOn  bool
-	findOn      bool
-	findQuery   string
-	findNote    string
-	replaceText string
-	reading     bool
+	findOn           bool
+	findQuery        string
+	findNote         string
+	replaceText      string
+	findFocusReplace bool
+	reading          bool
 
 	promptOpen bool
 	promptText string
@@ -203,9 +207,27 @@ type nativeApp struct {
 	lastRecoveryJSON      string
 	lastRecoveryTicket    uint64
 	// externalAt 与 externalBusy 控制对当前文档磁盘变化的轮询。
-	externalAt   time.Time
-	externalBusy bool
-	exporting    bool
+	externalAt         time.Time
+	externalBusy       bool
+	exporting          bool
+	exportOpen         bool
+	exportFormat       string
+	exportDraft        exporttheme.Config
+	customExportThemes []exporttheme.Theme
+	customThemeOpen    bool
+	customThemeEditID  string
+	customThemeName    string
+	customThemePaper   string
+	customThemeInk     string
+	customThemeAccent  string
+	customThemeCodeBG  string
+	customThemeSans    bool
+	customThemeMono    bool
+	customThemeStatus  string
+
+	paletteOpen  bool
+	paletteQuery string
+	paletteIndex int
 
 	// 设置页的临时状态。
 	updateNote        string
@@ -224,6 +246,9 @@ type nativeApp struct {
 	shortcutCandidate string
 	shortcutStatus    string
 	shortcutRecording bool
+	shortcutQuery     string
+	shortcutHelpOpen  bool
+	shortcutHelpQuery string
 
 	// 公式、图表等原文块的源码编辑框。
 	rawOpen bool
@@ -394,7 +419,7 @@ func (a *nativeApp) refreshTitle() {
 	if win == nil {
 		return
 	}
-	title := "Leafmark · 叶笺"
+	title := "lmd"
 	if tab := a.active(); tab != nil {
 		if doc, ok := a.document(tab.id); ok {
 			mark := ""
@@ -402,7 +427,7 @@ func (a *nativeApp) refreshTitle() {
 			if doc.Dirty || a.pendingEdit(tab) {
 				mark = " •"
 			}
-			title = doc.Name + mark + " — Leafmark"
+			title = doc.Name + mark + " — lmd"
 		}
 	}
 	win.SetTitle(title)
@@ -423,6 +448,7 @@ func (a *nativeApp) boot() {
 	}
 	go func() {
 		settings := loadNativeSettings()
+		customThemes := loadCustomExportThemes()
 		drafts, recoveryOK := readNativeRecoveryState()
 		session, sessionOK := readNativeSessionState()
 		sessionFiles := loadSessionFiles(session)
@@ -430,6 +456,7 @@ func (a *nativeApp) boot() {
 			a.recoveryBlocked = !recoveryOK
 			a.sessionBlocked = !sessionOK
 			a.settings = settings
+			a.customExportThemes = customThemes
 			a.applySettings()
 			// 启动时已打开的文档全部做成标签，不只保留当前一份。
 			for _, doc := range a.files.store.List() {
@@ -611,8 +638,36 @@ func (a *nativeApp) command(name string) {
 		a.closeActive()
 	case "find":
 		a.findOn = !a.findOn
+		a.findFocusReplace = false
+	case "find-replace":
+		a.findOn = true
+		a.findFocusReplace = true
+	case "focus-mode":
+		a.changeSettings(func(s *nativeSettings) { s.FocusMode = !s.FocusMode })
+	case "font-inc":
+		a.setFont(a.settings.FontSize + 1)
+	case "font-dec":
+		a.setFont(a.settings.FontSize - 1)
+	case "font-reset":
+		a.setFont(uiBaseFontSize)
 	case "settings":
 		a.settingsOn = !a.settingsOn
+		if a.settingsOn {
+			a.shortcutHelpOpen = false
+			a.paletteOpen = false
+		}
+	case "command-palette":
+		a.paletteOpen = !a.paletteOpen
+		if a.paletteOpen {
+			a.paletteQuery, a.paletteIndex = "", 0
+			a.shortcutHelpOpen = false
+		}
+	case "shortcut-help":
+		a.shortcutHelpOpen = !a.shortcutHelpOpen
+		if a.shortcutHelpOpen {
+			a.shortcutHelpQuery = ""
+			a.paletteOpen = false
+		}
 	case "sidebar":
 		if a.sidebar < 80 {
 			a.sidebar = 248

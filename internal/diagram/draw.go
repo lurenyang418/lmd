@@ -216,21 +216,38 @@ func (l *Layout) color(i ink) ui.Color {
 	case inkGroupLine:
 		return st.GroupLine
 	case inkNoteFill:
+		if st.Monochrome {
+			return st.GroupFill
+		}
 		return l.paper().Mix(ui.Hex("#e9c46a"), .3)
 	case inkNoteLine:
+		if st.Monochrome {
+			return st.Edge
+		}
 		return l.paper().Mix(ui.Hex("#c9a23f"), .75)
 	case inkActiveFill:
 		return st.NodeFill.Mix(st.NodeLine, .5)
 	case inkDoneFill:
 		return st.GroupFill
 	case inkCritFill:
+		if st.Monochrome {
+			return st.Text.Mix(l.paper(), .82)
+		}
 		return l.paper().Mix(l.color(ink{role: inkCritLine}), .24)
 	case inkCritLine:
+		if st.Monochrome {
+			return st.Text
+		}
 		if l.dark() {
 			return ui.Hex("#e66767")
 		}
 		return ui.Hex("#d03b3b")
 	case inkSeries:
+		if st.Monochrome {
+			// 黑白打印下使用由深到浅的灰度阶梯，保证饼图相邻扇区可辨识。
+			steps := [...]float32{.15, .35, .52, .68, .80, .25, .44, .60}
+			return st.Text.Mix(l.paper(), steps[i.n%len(steps)])
+		}
 		if i.n < len(seriesLight) {
 			if l.dark() {
 				return ui.Hex(seriesDark[i.n])

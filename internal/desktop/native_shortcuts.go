@@ -54,34 +54,95 @@ func nativeApplicationMenu(app *nativeApp) *mygo.Menu {
 	})
 }
 
+// shortcutScope 标记快捷键的生效范围。
+type shortcutScope uint8
+
+const (
+	scopeGlobal shortcutScope = iota
+	scopeDocument
+	scopeRichText
+)
+
 // nativeShortcuts 是可自定义的快捷键绑定。写法如 "Mod-Shift-s"：
 // Mod 在 macOS 是 ⌘，其他平台是 Ctrl。
 type nativeShortcuts struct {
-	Save     string `json:"save"`
-	SaveAs   string `json:"saveAs"`
-	Open     string `json:"open"`
-	New      string `json:"new"`
-	Close    string `json:"close"`
-	Find     string `json:"find"`
-	Bold     string `json:"bold"`
-	Italic   string `json:"italic"`
-	Link     string `json:"link"`
-	Source   string `json:"source"`
-	Settings string `json:"settings"`
+	Save        string `json:"save"`
+	SaveAs      string `json:"saveAs"`
+	Open        string `json:"open"`
+	New         string `json:"new"`
+	Close       string `json:"close"`
+	Find        string `json:"find"`
+	FindReplace string `json:"findReplace"`
+	Bold        string `json:"bold"`
+	Italic      string `json:"italic"`
+	Strike      string `json:"strike"`
+	Code        string `json:"code"`
+	Heading1    string `json:"heading1"`
+	Heading2    string `json:"heading2"`
+	Heading3    string `json:"heading3"`
+	Quote       string `json:"quote"`
+	CodeBlock   string `json:"codeBlock"`
+	Link        string `json:"link"`
+	Image       string `json:"image"`
+	Source      string `json:"source"`
+	FocusMode   string `json:"focusMode"`
+	FontInc      string `json:"fontInc"`
+	FontDec      string `json:"fontDec"`
+	FontReset    string `json:"fontReset"`
+	ExportHTML     string `json:"exportHTML"`
+	ExportPDF      string `json:"exportPDF"`
+	ShortcutHelp   string `json:"shortcutHelp"`
+	CommandPalette string `json:"commandPalette"`
+	Settings       string `json:"settings"`
 }
 
 func defaultNativeShortcuts() nativeShortcuts {
 	return nativeShortcuts{
 		Save: "Mod-s", SaveAs: "Mod-Shift-s", Open: "Mod-o", New: "Mod-n", Close: "Mod-w",
-		Find: "Mod-f", Bold: "Mod-b", Italic: "Mod-i", Link: "Mod-k", Source: "Mod-Shift-r", Settings: "Mod-,",
+		Find: "Mod-f", FindReplace: "Mod-Shift-h",
+		Bold: "Mod-b", Italic: "Mod-i", Strike: "Mod-Shift-x", Code: "Mod-Shift-e",
+		Heading1: "Mod-Alt-1", Heading2: "Mod-Alt-2", Heading3: "Mod-Alt-3",
+		Quote: "Mod-Shift-.", CodeBlock: "Mod-Alt-c", Link: "Mod-k", Image: "Mod-Alt-i",
+		Source: "Mod-Shift-r", FocusMode: "Mod-Shift-f",
+		FontInc: "Mod-=", FontDec: "Mod-minus", FontReset: "Mod-0",
+		ExportHTML: "Mod-Alt-e", ExportPDF: "Mod-Alt-p", ShortcutHelp: "Mod-/", CommandPalette: "Mod-Shift-p",
+		Settings: "Mod-,",
 	}
 }
 
-// shortcutActions 按设置页的显示顺序列出动作、名称与它触发的命令。
-var shortcutActions = [...]struct{ id, label, command string }{
-	{"save", "保存", "save"}, {"saveAs", "另存为", "save-as"}, {"open", "打开文件", "open"}, {"new", "新建文档", "new"},
-	{"close", "关闭文档", "close-tab"}, {"find", "查找", "find"}, {"bold", "加粗", "bold"}, {"italic", "斜体", "italic"},
-	{"link", "插入链接", "link"}, {"source", "切换源码模式", "source"}, {"settings", "设置", "settings"},
+// shortcutActions 按设置页的显示顺序列出动作、名称、命令、分类与作用域。
+var shortcutActions = [...]struct {
+	id, label, command, category string
+	scope                        shortcutScope
+}{
+	{"save", "保存", "save", "文件操作", scopeDocument},
+	{"saveAs", "另存为", "save-as", "文件操作", scopeDocument},
+	{"open", "打开文件", "open", "文件操作", scopeDocument},
+	{"new", "新建文档", "new", "文件操作", scopeDocument},
+	{"close", "关闭文档", "close-tab", "文件操作", scopeDocument},
+	{"find", "查找", "find", "查找与视图", scopeDocument},
+	{"findReplace", "查找替换", "find-replace", "查找与视图", scopeDocument},
+	{"source", "切换源码模式", "source", "查找与视图", scopeDocument},
+	{"focusMode", "专注模式", "focus-mode", "查找与视图", scopeDocument},
+	{"fontInc", "增大字号", "font-inc", "查找与视图", scopeGlobal},
+	{"fontDec", "减小字号", "font-dec", "查找与视图", scopeGlobal},
+	{"fontReset", "恢复默认字号", "font-reset", "查找与视图", scopeGlobal},
+	{"commandPalette", "命令面板", "command-palette", "查找与视图", scopeGlobal},
+	{"shortcutHelp", "快捷键速查", "shortcut-help", "查找与视图", scopeGlobal},
+	{"settings", "设置", "settings", "查找与视图", scopeGlobal},
+	{"bold", "加粗", "bold", "Markdown 格式", scopeRichText},
+	{"italic", "斜体", "italic", "Markdown 格式", scopeRichText},
+	{"strike", "删除线", "strike", "Markdown 格式", scopeRichText},
+	{"code", "行内代码", "code", "Markdown 格式", scopeRichText},
+	{"heading1", "一级标题", "heading1", "Markdown 格式", scopeRichText},
+	{"heading2", "二级标题", "heading2", "Markdown 格式", scopeRichText},
+	{"heading3", "三级标题", "heading3", "Markdown 格式", scopeRichText},
+	{"quote", "引用块", "quote", "Markdown 格式", scopeRichText},
+	{"codeBlock", "插入代码块", "codeblock", "Markdown 格式", scopeRichText},
+	{"link", "插入链接", "link", "Markdown 格式", scopeRichText},
+	{"image", "插入图片", "image", "Markdown 格式", scopeRichText},
+	{"exportHTML", "导出 HTML", "export-html", "导出", scopeDocument},
+	{"exportPDF", "导出 PDF", "export-pdf", "导出", scopeDocument},
 }
 
 // binding 返回某个动作的绑定字段，未知动作返回 nil。
@@ -99,14 +160,48 @@ func (s *nativeShortcuts) binding(action string) *string {
 		return &s.Close
 	case "find":
 		return &s.Find
+	case "findReplace":
+		return &s.FindReplace
 	case "bold":
 		return &s.Bold
 	case "italic":
 		return &s.Italic
+	case "strike":
+		return &s.Strike
+	case "code":
+		return &s.Code
+	case "heading1":
+		return &s.Heading1
+	case "heading2":
+		return &s.Heading2
+	case "heading3":
+		return &s.Heading3
+	case "quote":
+		return &s.Quote
+	case "codeBlock":
+		return &s.CodeBlock
 	case "link":
 		return &s.Link
+	case "image":
+		return &s.Image
 	case "source":
 		return &s.Source
+	case "focusMode":
+		return &s.FocusMode
+	case "fontInc":
+		return &s.FontInc
+	case "fontDec":
+		return &s.FontDec
+	case "fontReset":
+		return &s.FontReset
+	case "exportHTML":
+		return &s.ExportHTML
+	case "exportPDF":
+		return &s.ExportPDF
+	case "shortcutHelp":
+		return &s.ShortcutHelp
+	case "commandPalette":
+		return &s.CommandPalette
 	case "settings":
 		return &s.Settings
 	}
@@ -140,10 +235,19 @@ var (
 
 // validateShortcut 把组合键整理成规范写法；拒绝没有修饰键的按键与系统、基础编辑保留的组合。
 func validateShortcut(value string) (string, string) {
-	parts := strings.Split(strings.TrimSpace(value), "-")
-	key := parts[len(parts)-1]
+	trimmed := strings.TrimSpace(value)
+	var parts []string
+	var key string
+	if strings.HasSuffix(trimmed, "--") {
+		parts = strings.Split(strings.TrimSuffix(trimmed, "--"), "-")
+		key = "minus"
+	} else {
+		split := strings.Split(trimmed, "-")
+		parts = split[:len(split)-1]
+		key = split[len(split)-1]
+	}
 	var mods []string
-	for _, part := range parts[:len(parts)-1] {
+	for _, part := range parts {
 		mod, ok := shortcutModifierAliases[strings.ToLower(part)]
 		if !ok || slices.Contains(mods, mod) {
 			return "", "修饰键无效或重复，请使用 Mod、Ctrl、Meta、Alt、Shift。"
@@ -154,8 +258,9 @@ func validateShortcut(value string) (string, string) {
 	if has("Mod") && (has("Ctrl") || has("Meta")) {
 		return "", "修饰键无效或重复，请使用 Mod、Ctrl、Meta、Alt、Shift。"
 	}
-	if !shortcutPlainKey.MatchString(key) && !shortcutFunctionKey.MatchString(key) {
-		return "", "主键须为单个字母、数字、标点或 F1–F12。"
+	isMinus := strings.EqualFold(key, "minus")
+	if !isMinus && !shortcutPlainKey.MatchString(key) && !shortcutFunctionKey.MatchString(key) {
+		return "", "主键须为单个字母、数字、标点、minus 或 F1–F12。"
 	}
 	if shortcutFunctionKey.MatchString(key) {
 		key = strings.ToUpper(key)
@@ -168,9 +273,9 @@ func validateShortcut(value string) (string, string) {
 	}
 	shift, alt := has("Shift"), has("Alt")
 	in := func(keys ...string) bool { return slices.Contains(keys, key) }
-	if (primary && in("q", "h", "m", "z", "x", "c", "v", "a")) ||
-		(primary && shift && in("t", "n", "j", "i", "c")) ||
-		(primary && !shift && in("r", "t", "l", "p", "j", "u")) ||
+	if (primary && !shift && !alt && in("q", "h", "m", "z", "x", "c", "v", "a", "r", "t", "l", "p", "j", "u")) ||
+		(primary && shift && !alt && in("z", "t", "n", "j", "i", "c", "q")) ||
+		(primary && alt && !shift && in("h")) ||
 		(alt && key == "F4") || in("F5", "F11", "F12") {
 		return "", "此组合键属于系统或基础编辑常用快捷键，请选择其他组合。"
 	}
@@ -276,8 +381,69 @@ func checkedShortcuts(bindings nativeShortcuts) nativeShortcuts {
 }
 
 var shortcutPunctuation = map[string]ui.Key{
-	",": ui.KeyComma, ".": ui.KeyPeriod, "/": ui.KeySlash, ";": ui.KeySemicolon, "=": ui.KeyEqual,
+	",": ui.KeyComma, ".": ui.KeyPeriod, "/": ui.KeySlash, ";": ui.KeySemicolon, "=": ui.KeyEqual, "minus": ui.KeyMinus,
 	"[": ui.KeyBracketLeft, "]": ui.KeyBracketRight, `\`: ui.KeyBackslash,
+}
+
+// formatShortcutDisplay 把规范快捷键转成适合当前平台阅读的显示文字。
+func formatShortcutDisplay(shortcut string) string {
+	if shortcut == "" {
+		return "未设置"
+	}
+	parts := strings.Split(shortcut, "-")
+	mac := runtime.GOOS == "darwin"
+	out := make([]string, 0, len(parts))
+	for i, part := range parts {
+		if i == len(parts)-1 {
+			switch part {
+			case "minus":
+				out = append(out, "-")
+			default:
+				if len(part) == 1 && part[0] >= 'a' && part[0] <= 'z' {
+					out = append(out, strings.ToUpper(part))
+				} else {
+					out = append(out, part)
+				}
+			}
+			continue
+		}
+		if mac {
+			switch part {
+			case "Mod", "Meta":
+				out = append(out, "⌘")
+			case "Ctrl":
+				out = append(out, "⌃")
+			case "Alt":
+				out = append(out, "⌥")
+			case "Shift":
+				out = append(out, "⇧")
+			default:
+				out = append(out, part)
+			}
+		} else {
+			if part == "Mod" {
+				out = append(out, "Ctrl")
+			} else {
+				out = append(out, part)
+			}
+		}
+	}
+	if mac {
+		return strings.Join(out, "")
+	}
+	return strings.Join(out, "+")
+}
+
+// shortcutMatches 按动作名称、分类或快捷键文本做不区分大小写的筛选。
+func shortcutMatches(query, label, category, binding string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(label), q) ||
+		strings.Contains(strings.ToLower(category), q) ||
+		strings.Contains(strings.ToLower(binding), q) ||
+		strings.Contains(strings.ToLower(formatShortcutDisplay(binding)), q)
 }
 
 var shortcutFunctionKeys = []ui.Key{ui.KeyF1, ui.KeyF2, ui.KeyF3, ui.KeyF4, ui.KeyF5, ui.KeyF6, ui.KeyF7, ui.KeyF8, ui.KeyF9, ui.KeyF10, ui.KeyF11, ui.KeyF12}

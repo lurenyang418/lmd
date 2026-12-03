@@ -86,7 +86,7 @@ jobs:
           commits=$(git log --reverse --no-merges --format='- %s%n%b' "$range" -- . \
             ':!site' ':!README.md' ':!AGENTS.md' ':!.github/workflows/pages.yml' \
             ':!scripts/site-shots.sh' ':!scripts/tools/siteserver')
-          prompt="下面是 Leafmark · 叶笺（一款支持 macOS 与 Windows 的 Markdown 桌面编辑器）$context，当前版本为 $TAG。
+          prompt="下面是 lmd（一款支持 macOS 与 Windows 的 Markdown 桌面编辑器）$context，当前版本为 $TAG。
           请据此写一份面向用户的简体中文更新说明，使用 Markdown：
           - 开头用一句话概括本次更新的价值；首次发布时概括首版功能；
           - 再按实际内容分为“新增功能”“使用体验”“问题修复”“升级注意事项”等二级标题，没有内容的分类不写；
@@ -116,7 +116,7 @@ jobs:
             test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Leafmark $TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "lmd $TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
   check:

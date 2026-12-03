@@ -119,6 +119,10 @@ func (a *nativeApp) View(c *ui.Context) {
 	}
 	a.viewPrompt(c)
 	a.viewRawEditor(c)
+	a.viewExportDialog(c)
+	a.viewCustomThemeDialog(c)
+	a.viewShortcutHelpDialog(c)
+	a.viewCommandPalette(c)
 	a.viewUpdateDialog(c)
 	// 编辑器输入在本帧内处理完毕；有活跃编辑或待自动保存时保持 250ms 响应，空闲时按外部文件检查周期唤醒。
 	c.After(a.nextFrameDelay(now, edited))
@@ -255,13 +259,43 @@ func (a *nativeApp) applyTheme(c *ui.Context) {
 
 func (a *nativeApp) handleShortcuts(c *ui.Context) {
 	parsed := parsedShortcuts(a.settings.Shortcuts)
+	// 命令面板打开时，只允许再次按命令面板快捷键关闭，屏蔽其余主窗口快捷键。
+	if a.paletteOpen {
+		for i, item := range shortcutActions {
+			if item.id != "commandPalette" {
+				continue
+			}
+			if p := parsed[i]; p.ok && c.Shortcut(p.mods, p.key) {
+				a.command("command-palette")
+			}
+			break
+		}
+		return
+	}
+	// 快捷键速查弹窗打开时，只允许再次按速查快捷键关闭，屏蔽其余主窗口快捷键。
+	if a.shortcutHelpOpen {
+		for i, item := range shortcutActions {
+			if item.id != "shortcutHelp" {
+				continue
+			}
+			if p := parsed[i]; p.ok && c.Shortcut(p.mods, p.key) {
+				a.command("shortcut-help")
+			}
+			break
+		}
+		return
+	}
+	// 任意模态对话框打开时屏蔽主窗口快捷键，避免输入期间误触发文档或格式操作。
+	if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen {
+		return
+	}
 	// 设置页里只响应打开/关闭设置，避免误触发新建、保存等文档操作。
 	if a.settingsOn {
 		for i, item := range shortcutActions {
 			if item.id != "settings" {
 				continue
 			}
-			if p := parsed[i]; p.ok && !a.shortcutOpen && c.Shortcut(p.mods, p.key) {
+			if p := parsed[i]; p.ok && c.Shortcut(p.mods, p.key) {
 				a.command("settings")
 			}
 			break
@@ -270,8 +304,8 @@ func (a *nativeApp) handleShortcuts(c *ui.Context) {
 	}
 	source := sourceMode(a.active())
 	for i, item := range shortcutActions {
-		// 源码模式的文字快捷键交给文本域自己处理。
-		if source && (item.id == "bold" || item.id == "italic" || item.id == "link") {
+		// 源码模式下屏蔽全部富文本格式化快捷键，交给等宽文本域直接编辑。
+		if source && item.scope == scopeRichText {
 			continue
 		}
 		if p := parsed[i]; p.ok && c.Shortcut(p.mods, p.key) {
