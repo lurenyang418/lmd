@@ -10,7 +10,7 @@
 ## 与上游的核心差异
 
 ### 1. 品牌与界面精简
-- 应用名与标识替换为 `lmd`（`mygo.json` 配置 `name: "lmd"`、`identifier: "dev.lmd.app"`，移除上游自动更新源；Go module 路径保留 `leafmark` 以降低上游合并冲突）。
+- 应用名与标识替换为 `lmd`（`mygo.json` 配置 `name: "lmd"`、`identifier: "tech.lury.lmd"`，自动更新源指向 `lurenyang418/lmd` 独立公钥；`.github/workflows/release.yml` 改为从 `origin/dev` 校验发布；Go module 路径保留 `leafmark` 以降低上游合并冲突）。
 - 替换应用图标为暖纸 + `M↓` 书签风格的 [resources/icon.png](resources/icon.png)。
 - 侧栏大纲由“叶脉曲线 + 线描叶子”改造为紧凑的**极简垂直导轨大纲**。
 - 右上角标题栏新增独立的**导出图标下拉按钮**，精简导出菜单并移除「导出 Markdown 副本…」入口。

@@ -1,9 +1,15 @@
 {
   "name": "lmd",
-  "identifier": "dev.lmd.app",
+  "identifier": "tech.lury.lmd",
   "version": "0.0.0-dev",
   "out": "build",
   "i18n": { "dir": "internal/locales", "source": "zh-Hans" },
+  "updates": {
+    "github": "lurenyang418/lmd",
+    "publicKey": "akAn2l91mFW5IgXEf8z5j2CtjsDWXn3+S0HawcdtEZs=",
+    "deltas": 3,
+    "changelog": ".github/release-notes.md"
+  },
   "fileAssociations": [
     { "ext": ["md", "markdown"], "name": "Markdown 文档", "role": "Editor" }
   ]

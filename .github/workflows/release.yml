@@ -26,7 +26,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       published: ${{ steps.state.outputs.published }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag || github.ref_name }}
           fetch-depth: 0
@@ -37,7 +37,7 @@ jobs:
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
-          git merge-base --is-ancestor HEAD origin/main
+          git merge-base --is-ancestor HEAD origin/dev
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - name: 检查版本是否已公开
         id: state
@@ -60,7 +60,6 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
-          test -n "$DEEPSEEK_API_KEY" || { echo "::error::未配置 DEEPSEEK_API_KEY，无法生成更新说明"; exit 1; }
           # 以上一个已公开的版本为起点：发布失败的版本没有发布说明，它的提交并入本次日志。
           gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName' |
             { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -rV > "$RUNNER_TEMP/tags.txt"
@@ -86,7 +85,8 @@ jobs:
           commits=$(git log --reverse --no-merges --format='- %s%n%b' "$range" -- . \
             ':!site' ':!README.md' ':!AGENTS.md' ':!.github/workflows/pages.yml' \
             ':!scripts/site-shots.sh' ':!scripts/tools/siteserver')
-          prompt="下面是 lmd（一款支持 macOS 与 Windows 的 Markdown 桌面编辑器）$context，当前版本为 $TAG。
+          if [ -n "$DEEPSEEK_API_KEY" ]; then
+            prompt="下面是 lmd（一款支持 macOS 与 Windows 的 Markdown 桌面编辑器）$context，当前版本为 $TAG。
           请据此写一份面向用户的简体中文更新说明，使用 Markdown：
           - 开头用一句话概括本次更新的价值；首次发布时概括首版功能；
           - 再按实际内容分为“新增功能”“使用体验”“问题修复”“升级注意事项”等二级标题，没有内容的分类不写；
@@ -97,13 +97,22 @@ jobs:
 
           提交说明：
           $commits"
-          # 缺少密钥、调用失败或返回空内容时停止发布。
-          notes=$(curl -fsS --max-time 300 https://api.deepseek.com/chat/completions \
-            -H "Content-Type: application/json" \
-            -H "Authorization: Bearer $DEEPSEEK_API_KEY" \
-            -d "$(jq -n --arg prompt "$prompt" '{model: "deepseek-v4-flash", messages: [{role: "user", content: $prompt}]}')" |
-            jq -er '.choices[0].message.content | select(type == "string")')
-          test -n "${notes//[[:space:]]/}" || { echo "::error::DeepSeek 没有返回更新说明"; exit 1; }
+            notes=$(curl -fsS --max-time 300 https://api.deepseek.com/chat/completions \
+              -H "Content-Type: application/json" \
+              -H "Authorization: Bearer $DEEPSEEK_API_KEY" \
+              -d "$(jq -n --arg prompt "$prompt" '{model: "deepseek-v4-flash", messages: [{role: "user", content: $prompt}]}')" |
+              jq -er '.choices[0].message.content | select(type == "string")')
+            test -n "${notes//[[:space:]]/}" || { echo "::error::DeepSeek 没有返回更新说明"; exit 1; }
+          else
+            subjects=$(git log --reverse --no-merges --format='- %s' "$range" -- . \
+              ':!site' ':!README.md' ':!AGENTS.md' ':!.github/workflows/pages.yml' \
+              ':!scripts/site-shots.sh' ':!scripts/tools/siteserver')
+            if [ -n "${subjects//[[:space:]]/}" ]; then
+              notes=$(printf 'lmd %s 更新内容：\n\n## 更新记录\n\n%s' "$TAG" "$subjects")
+            else
+              notes="本次为内部维护更新，功能无变化。"
+            fi
+          fi
           printf '%s\n\n[完整变更记录](%s)\n\n' "$notes" "$url" > "$RUNNER_TEMP/release-notes.md"
           cat .github/release-notes.md >> "$RUNNER_TEMP/release-notes.md"
       - name: 创建或更新发布草稿
@@ -124,10 +133,10 @@ jobs:
     if: needs.prepare.outputs.published != 'true'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: make check-release
@@ -151,10 +160,10 @@ jobs:
           - { name: macOS, os: macos-latest, platform: "darwin/arm64,darwin/amd64" }
           - { name: Windows, os: ubuntu-latest, platform: "windows/amd64,windows/arm64" }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: 安装 Windows 打包工具
