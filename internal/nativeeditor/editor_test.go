@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/richtext"
 )
@@ -22,13 +23,13 @@ func newTest(t *testing.T, md string) (*Editor, *ui.Tester) {
 	ed := New(md)
 	ed.FontSize(16)
 	tt := ui.NewTester(ed.View, 640, 480)
-	tt.ClickAt(40, 30)
+	tt.ClickAt(ui.Point{X: 40, Y: 30})
 	return ed, tt
 }
 
 func TestClickAndType(t *testing.T) {
 	ed, tt := newTest(t, "你好")
-	tt.ClickAt(48, 36)
+	tt.ClickAt(ui.Point{X: 48, Y: 36})
 	tt.Type("世界")
 	if !strings.Contains(ed.Text(), "世界") {
 		t.Fatalf("输入后文本 = %q", ed.Text())
@@ -268,10 +269,10 @@ func TestLongDocumentScroll(t *testing.T) {
 	tt.Frame()
 	ed.SetSelection(ed.doc.Len(), ed.doc.Len())
 	tt.Frame()
-	tt.SetSize(480, 240)
+	tt.Resize(480, 240)
 	tt.Frame()
-	if ed.scroll.Y <= 0 && ed.lay.height > 240 {
-		t.Fatalf("长文末尾应滚出视口，scroll=%v 高度=%v", ed.scroll.Y, ed.lay.height)
+	if ed.scroll.Y() <= 0 && ed.lay.height > 240 {
+		t.Fatalf("长文末尾应滚出视口，scroll=%v 高度=%v", ed.scroll.Y(), ed.lay.height)
 	}
 }
 
@@ -293,12 +294,12 @@ func TestWordAndHome(t *testing.T) {
 
 func TestViewportWrapScrollAndHit(t *testing.T) {
 	ed := New(strings.Repeat("中文正文与软换行", 120))
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Box(c).Height(72)
-			ui.Row(c).Fill().Grow(1).MinHeight(0).Children(func() {
-				ui.Box(c).Width(90)
-				ui.Box(c).Fill().Grow(1).MinHeight(0).Children(func() { ed.View(c) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Style(style.Height(72))
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+				ui.Box().Style(style.Width(90))
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() { ed.View() })
 			})
 		})
 	}, 420, 260)
@@ -306,13 +307,13 @@ func TestViewportWrapScrollAndHit(t *testing.T) {
 	if abs32(ed.width-330) > 1 || abs32(ed.viewH-188) > 1 {
 		t.Fatalf("真实视口=%v×%v", ed.width, ed.viewH)
 	}
-	if ed.scroll.MaxY <= 0 || len(ed.lay.lines) < 3 {
+	if ed.scroll.MaxY() <= 0 || len(ed.lay.lines) < 3 {
 		t.Fatalf("长文未形成滚动内容: %+v", ed.scroll)
 	}
 	ln := ed.lay.lines[2]
 	at := ln.origin + 2
 	x, y, h := ed.PointForOffset(at)
-	tt.ClickAt(90+x, 72+y+h/2)
+	tt.ClickAt(ui.Point{X: 90+x, Y: 72+y+h/2})
 	a, b := ed.Selection()
 	if a != at || b != at {
 		t.Fatalf("软换行点击选区=%d,%d 期望%d", a, b, at)
@@ -320,18 +321,18 @@ func TestViewportWrapScrollAndHit(t *testing.T) {
 	ed.SetSelection(ed.doc.Len(), ed.doc.Len())
 	tt.Frame()
 	_, y, h = ed.PointForOffset(ed.doc.Len())
-	if y-ed.scroll.Y < 0 || y+h-ed.scroll.Y > ed.viewH+1 {
-		t.Fatalf("末尾光标不可见 y=%v h=%v scroll=%v view=%v", y, h, ed.scroll.Y, ed.viewH)
+	if y-ed.scroll.Y() < 0 || y+h-ed.scroll.Y() > ed.viewH+1 {
+		t.Fatalf("末尾光标不可见 y=%v h=%v scroll=%v view=%v", y, h, ed.scroll.Y(), ed.viewH)
 	}
 	oldLines := len(ed.lay.lines)
-	tt.SetSize(700, 260)
+	tt.Resize(700, 260)
 	tt.Frame()
 	if abs32(ed.width-610) > 1 || len(ed.lay.lines) >= oldLines {
 		t.Fatalf("宽度变化未重排: width=%v lines=%d/%d", ed.width, len(ed.lay.lines), oldLines)
 	}
-	tt.Scroll(150, 140, 0, -100)
+	tt.Scroll(ui.Point{X: 150, Y: 140}, 0, -100)
 	tt.Frame()
-	if ed.scroll.Y >= ed.scroll.MaxY {
+	if ed.scroll.Y() >= ed.scroll.MaxY() {
 		t.Fatal("鼠标滚动未改变位置")
 	}
 }
@@ -439,7 +440,7 @@ func TestTableOffsetsAndHit(t *testing.T) {
 			continue
 		}
 		x, y, h := ed.PointForOffset(i)
-		tt.ClickAt(x, y+h/4)
+		tt.ClickAt(ui.Point{X: x, Y: y+h/4})
 		a, _ := ed.Selection()
 		if a != i {
 			t.Fatalf("表格偏移%d(%c)命中%d", i, r, a)
@@ -512,7 +513,7 @@ func TestTaskCheckboxClickAndUndo(t *testing.T) {
 		tt.Frame()
 	}
 	x, y, _, _, _ := ed.BlockRect(0)
-	tt.ClickAt(x+5, y+6)
+	tt.ClickAt(ui.Point{X: x+5, Y: y+6})
 	if !ed.doc.Blocks()[0].Checked || !strings.Contains(ed.Markdown(), "[x]") {
 		t.Fatalf("复选框点击无效: %q", ed.Markdown())
 	}
@@ -535,7 +536,7 @@ func TestSoftWrapBoundaryAndGlyphCache(t *testing.T) {
 	if abs32(y-ln.y) > .1 {
 		t.Fatalf("软换行起点归到上一行: %v / %v", y, ln.y)
 	}
-	tt.ClickAt(x, y+h/2)
+	tt.ClickAt(ui.Point{X: x, Y: y+h/2})
 	a, _ := ed.Selection()
 	if a != ln.origin {
 		t.Fatalf("软换行行首命中=%d 期望%d", a, ln.origin)
@@ -594,7 +595,7 @@ func TestOrderedListShowsActualNumber(t *testing.T) {
 			t.Fatalf("多位序号覆盖正文: marker=%v prefix=%v", advanceOf(ln.markers), ln.prefix)
 		}
 		x, y, h := ed.PointForOffset(ln.origin)
-		tt.ClickAt(x, y+h/2)
+		tt.ClickAt(ui.Point{X: x, Y: y+h/2})
 		a, _ := ed.Selection()
 		if a != ln.origin {
 			t.Fatalf("编号后行首命中=%d 期望%d", a, ln.origin)
@@ -653,7 +654,7 @@ func TestWrappedListItemsKeepLineHeightAndItemSpacing(t *testing.T) {
 				t.Fatalf("列表项间距=%v，期望 %v", gap, want)
 			}
 			x, y, h := ed.PointForOffset(last.origin)
-			tt.ClickAt(x, y+h/2)
+			tt.ClickAt(ui.Point{X: x, Y: y+h/2})
 			if at, _ := ed.Selection(); at != last.origin {
 				t.Fatalf("增加项间距后点击定位错误：%d", at)
 			}
@@ -683,7 +684,7 @@ func TestFontChangeRebuildsGlyphsAndComposition(t *testing.T) {
 	}
 	ln := ed.lay.lines[0]
 	x, y, h := ed.PointForOffset(2)
-	tt.ClickAt(x, y+h/2)
+	tt.ClickAt(ui.Point{X: x, Y: y+h/2})
 	a, _ := ed.Selection()
 	if a != ln.origin+2 {
 		t.Fatalf("新字体字形命中=%d", a)
@@ -701,7 +702,7 @@ func TestAlignedTableAndInlineMarksHit(t *testing.T) {
 			continue
 		}
 		x, y, h := ed.PointForOffset(i)
-		tt.ClickAt(x, y+h/4)
+		tt.ClickAt(ui.Point{X: x, Y: y+h/4})
 		a, _ := ed.Selection()
 		if a != i {
 			t.Fatalf("对齐表格/行内样式偏移%d命中%d", i, a)
@@ -858,7 +859,7 @@ func TestReadingWidthAndTypewriterSettings(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	_, y, h := ed.PointForOffset(200)
-	if center := y + h/2 - ed.scroll.Y; abs32(center-250) > 2 {
+	if center := y + h/2 - ed.scroll.Y(); abs32(center-250) > 2 {
 		t.Fatalf("打字机模式光标未居中：%v", center)
 	}
 	if ed.lay.height <= plain {
@@ -913,7 +914,7 @@ func TestDisplayMathAndFlowchartRenderInPlace(t *testing.T) {
 	}
 	// 渲染后的块仍是一个整体：点在上面只落在块的前后，输入不会写进源码。
 	x, y, w, h, _ := ed.BlockRect(2)
-	tt.ClickAt(x+w/2, y+h/4)
+	tt.ClickAt(ui.Point{X: x+w/2, Y: y+h/4})
 	tt.Type("误输入")
 	if ed.Markdown() != source {
 		t.Fatalf("渲染块被直接改写：%q", ed.Markdown())

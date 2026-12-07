@@ -19,10 +19,10 @@ type shapeCache struct {
 	text  map[shapeKey][]ui.Glyph
 	// aged 是上一代塑形结果：text 写满后整代退到这里，仍在用的条目命中时搬回 text。
 	// 一帧里用到的字符串多于一代容量时也不会全部重新塑形。
-	aged     map[shapeKey][]ui.Glyph
-	advances map[shapeKey]float32
-	agedAdv  map[shapeKey]float32
-	family   string
+	aged       map[shapeKey][]ui.Glyph
+	advances   map[shapeKey]float32
+	agedAdv    map[shapeKey]float32
+	family     string
 	lineHeight float32
 	weight     int
 	// readingWidth 是正文栏的最大宽度，随设置里的阅读宽度变化。

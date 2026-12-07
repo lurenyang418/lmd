@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,16 +16,16 @@ func TestSVGTextStylesAndPixels(t *testing.T) {
 		t.Fatalf("应解析三段可见文字：%+v", pic)
 	}
 	title := pic.texts[0]
-	if title.font.Size != 28 || title.font.Weight != 700 || title.color != ui.RGB(255, 255, 255) || title.anchor != "middle" {
+	if title.font.Size != 28 || title.font.Weight != 700 || title.color != s.RGB(255, 255, 255) || title.anchor != "middle" {
 		t.Fatalf("CSS、字体与居中属性未生效：%+v", title)
 	}
 	if pic.texts[2].x != 20 || pic.texts[2].y != 130 {
 		t.Fatalf("tspan 定位错误：%+v", pic.texts[2])
 	}
 	for _, width := range []float32{400, 800} {
-		view := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Size(width, width/2).Draw(func(p *ui.Painter, r ui.Rect) { pic.paint(p, r, false) })
-		}, int(width), int(width/2))
+		view := ui.NewTester(func() {
+			ui.Box().Style(s.Width(width), s.Height(width/2)).Draw(func(p *ui.Painter, r ui.Rect) { pic.paint(p, r, false) })
+		}, width, width/2)
 		view.Frame()
 		img := view.Image()
 		white := 0
@@ -56,9 +57,9 @@ func TestRenderSVGReference(t *testing.T) {
 	if pic == nil || len(pic.texts) == 0 {
 		t.Fatal("SVG 文字解析失败")
 	}
-	view := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Size(pic.w, pic.h).Draw(func(p *ui.Painter, r ui.Rect) { pic.paint(p, r, true) })
-	}, int(pic.w), int(pic.h))
+	view := ui.NewTester(func() {
+		ui.Box().Style(s.Width(pic.w), s.Height(pic.h)).Draw(func(p *ui.Painter, r ui.Rect) { pic.paint(p, r, true) })
+	}, pic.w, pic.h)
 	view.Frame()
 	f, err := os.Create(output)
 	if err != nil {
@@ -129,9 +130,9 @@ func TestSVGTextMultiScaleCacheNoThrashing(t *testing.T) {
 	}
 	// 实际通过 Picture.paint 交替绘制两种尺寸不应报错且命中缓存。
 	for _, w := range []float32{200, 600, 200, 600} {
-		view := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Size(w, w/2).Draw(func(p *ui.Painter, r ui.Rect) { pic.paint(p, r, false) })
-		}, int(w), int(w/2))
+		view := ui.NewTester(func() {
+			ui.Box().Style(s.Width(w), s.Height(w/2)).Draw(func(p *ui.Painter, r ui.Rect) { pic.paint(p, r, false) })
+		}, w, w/2)
 		view.Frame()
 	}
 }
@@ -155,10 +156,10 @@ func TestSVGTextNonStrictXMLAndSkipContainers(t *testing.T) {
 	if len(texts) != 2 {
 		t.Fatalf("应仅解析出 2 段可见文字并跳过 defs/pattern/marker：%+v", texts)
 	}
-	if texts[0].text != "A & B" || texts[0].color != ui.RGB(255, 0, 0) || texts[0].font.Size != 18 {
+	if texts[0].text != "A & B" || texts[0].color != s.RGB(255, 0, 0) || texts[0].font.Size != 18 {
 		t.Fatalf("第一段文字内容或样式不对：%+v", texts[0])
 	}
-	if texts[1].text != "继承蓝字" || texts[1].color != ui.RGB(0, 0, 255) || texts[1].font.Size != 18 || texts[1].x != 10 || texts[1].y != 70 {
+	if texts[1].text != "继承蓝字" || texts[1].color != s.RGB(0, 0, 255) || texts[1].font.Size != 18 || texts[1].x != 10 || texts[1].y != 70 {
 		t.Fatalf("兄弟分支不应受前一个分支的红色样式污染且坐标应正确：%+v", texts[1])
 	}
 }

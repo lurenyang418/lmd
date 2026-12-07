@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,7 +26,7 @@ type svgText struct {
 	text         string
 	x, y, sx, sy float32
 	font         ui.Font
-	color        ui.Color
+	color        mygostyle.Color
 	anchor       string
 	cache        [svgTextScaleCacheSize]svgTextScaled
 	cacheLen     uint8
@@ -375,22 +376,22 @@ func svgTexts(raw []byte, width, height float32) []svgText {
 	return out
 }
 
-func svgTextColor(value string) ui.Color {
+func svgTextColor(value string) mygostyle.Color {
 	value = strings.TrimSpace(value)
 	if strings.HasPrefix(value, "#") {
-		return ui.Hex(value)
+		return mygostyle.Hex(value)
 	}
 	switch value {
 	case "none", "transparent":
-		return ui.Transparent
+		return mygostyle.Transparent
 	case "white":
-		return ui.RGB(255, 255, 255)
+		return mygostyle.RGB(255, 255, 255)
 	case "red":
-		return ui.RGB(255, 0, 0)
+		return mygostyle.RGB(255, 0, 0)
 	case "blue":
-		return ui.RGB(0, 0, 255)
+		return mygostyle.RGB(0, 0, 255)
 	case "green":
-		return ui.RGB(0, 128, 0)
+		return mygostyle.RGB(0, 128, 0)
 	}
 	if strings.HasPrefix(value, "rgb(") {
 		parts := strings.FieldsFunc(strings.TrimSuffix(strings.TrimPrefix(value, "rgb("), ")"), func(r rune) bool { return r == ',' || r == ' ' })
@@ -399,8 +400,8 @@ func svgTextColor(value string) ui.Color {
 			for i, v := range parts {
 				rgb[i] = uint8(max(0, min(255, svgNumber(v))))
 			}
-			return ui.RGB(rgb[0], rgb[1], rgb[2])
+			return mygostyle.RGB(rgb[0], rgb[1], rgb[2])
 		}
 	}
-	return ui.RGB(0, 0, 0)
+	return mygostyle.RGB(0, 0, 0)
 }

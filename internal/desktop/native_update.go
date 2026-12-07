@@ -18,6 +18,7 @@ func (a *nativeApp) checkUpdate() {
 		return
 	}
 	a.updateBusy = true
+	a.notify()
 	go func() {
 		status, err := a.updates.Check(context.Background())
 		a.update(func() {
@@ -114,6 +115,7 @@ func (a *nativeApp) installUpdate() {
 	}
 	a.updateDownloading, a.updateBusy = true, true
 	a.updateDownloaded, a.updateTotal, a.updateError = 0, 0, ""
+	a.notify()
 	ctx, cancel := context.WithCancel(context.Background())
 	a.updateCancel = cancel
 	updates := a.updates
@@ -136,5 +138,6 @@ func (a *nativeApp) dismissUpdate() {
 		a.updateCancel()
 	}
 	a.updateOpen = false
-	a.updateNotesScroll = ui.ScrollState{}
+	a.updateNotesScroll = ui.NewScrollState()
+	a.notify()
 }

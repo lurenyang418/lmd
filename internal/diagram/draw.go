@@ -3,16 +3,16 @@ package diagram
 import (
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 )
 
 // canvas 是绘制后端：Paint 画到 MyGo 的 Painter，SVG 写成矢量标记。
 // 颜色的 A 为 0 表示不填充或不描边。
 type canvas interface {
-	rect(x, y, w, h, radius float32, fill, stroke ui.Color, width float32, dashed bool)
-	path(o outline, fill, stroke ui.Color, width float32, dashed bool)
+	rect(x, y, w, h, radius float32, fill, stroke mygostyle.Color, width float32, dashed bool)
+	path(o outline, fill, stroke mygostyle.Color, width float32, dashed bool)
 	// text 画一行文字，anchor 为 -1、0、1 时 x 分别是左端、中点、右端。
-	text(s string, x, baseline float32, anchor int8, c ui.Color, bold bool)
+	text(s string, x, baseline float32, anchor int8, c mygostyle.Color, bold bool)
 	// group 把随后的内容归成一组并附上提示文字，返回的函数结束这一组。
 	group(tooltip string) func()
 }
@@ -182,21 +182,21 @@ var (
 	seriesDark  = [...]string{"#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"}
 )
 
-func luminance(c ui.Color) float32 {
+func luminance(c mygostyle.Color) float32 {
 	return (.2126*float32(c.R) + .7152*float32(c.G) + .0722*float32(c.B)) / 255
 }
 
 // paper 是图表所在纸面的颜色，空心标记用它填充。
-func (l *Layout) paper() ui.Color {
+func (l *Layout) paper() mygostyle.Color {
 	if l.style.LabelFill.A > 0 {
 		return l.style.LabelFill
 	}
-	return ui.RGB(255, 255, 255)
+	return mygostyle.RGB(255, 255, 255)
 }
 
 func (l *Layout) dark() bool { return luminance(l.paper()) < .4 }
 
-func (l *Layout) color(i ink) ui.Color {
+func (l *Layout) color(i ink) mygostyle.Color {
 	st := l.style
 	switch i.role {
 	case inkText:
@@ -219,12 +219,12 @@ func (l *Layout) color(i ink) ui.Color {
 		if st.Monochrome {
 			return st.GroupFill
 		}
-		return l.paper().Mix(ui.Hex("#e9c46a"), .3)
+		return l.paper().Mix(mygostyle.Hex("#e9c46a"), .3)
 	case inkNoteLine:
 		if st.Monochrome {
 			return st.Edge
 		}
-		return l.paper().Mix(ui.Hex("#c9a23f"), .75)
+		return l.paper().Mix(mygostyle.Hex("#c9a23f"), .75)
 	case inkActiveFill:
 		return st.NodeFill.Mix(st.NodeLine, .5)
 	case inkDoneFill:
@@ -239,9 +239,9 @@ func (l *Layout) color(i ink) ui.Color {
 			return st.Text
 		}
 		if l.dark() {
-			return ui.Hex("#e66767")
+			return mygostyle.Hex("#e66767")
 		}
-		return ui.Hex("#d03b3b")
+		return mygostyle.Hex("#d03b3b")
 	case inkSeries:
 		if st.Monochrome {
 			// 黑白打印下使用由深到浅的灰度阶梯，保证饼图相邻扇区可辨识。
@@ -250,16 +250,16 @@ func (l *Layout) color(i ink) ui.Color {
 		}
 		if i.n < len(seriesLight) {
 			if l.dark() {
-				return ui.Hex(seriesDark[i.n])
+				return mygostyle.Hex(seriesDark[i.n])
 			}
-			return ui.Hex(seriesLight[i.n])
+			return mygostyle.Hex(seriesLight[i.n])
 		}
 		return st.Edge.Mix(l.paper(), .25+.3*float32(i.n%2))
 	case inkCSS:
 		c, _ := cssColor(i.css)
 		return c
 	}
-	return ui.Color{}
+	return mygostyle.Color{}
 }
 
 type opKind uint8
@@ -310,7 +310,7 @@ func (l *Layout) draw(c canvas, ox, oy float32) {
 		if len(r.labelLines) == 0 || r.edge.Line == LineInvisible {
 			continue
 		}
-		c.rect(ox+r.labelX-r.labelW/2, oy+r.labelY-r.labelH/2, r.labelW, r.labelH, 4*k, st.LabelFill, ui.Color{}, 0, false)
+		c.rect(ox+r.labelX-r.labelW/2, oy+r.labelY-r.labelH/2, r.labelW, r.labelH, 4*k, st.LabelFill, mygostyle.Color{}, 0, false)
 		l.block(c, r.labelLines, ox+r.labelX, oy+r.labelY, 0, st.Text, false)
 	}
 	for _, o := range l.geo.ops {
@@ -330,7 +330,7 @@ func (l *Layout) draw(c canvas, ox, oy float32) {
 }
 
 // block 把若干行文字以 cy 为竖直中心画出，x 的含义由 anchor 决定。
-func (l *Layout) block(c canvas, lines []string, x, cy float32, anchor int8, col ui.Color, bold bool) {
+func (l *Layout) block(c canvas, lines []string, x, cy float32, anchor int8, col mygostyle.Color, bold bool) {
 	top := cy - float32(len(lines))*l.lineH/2
 	for i, s := range lines {
 		if s != "" {
@@ -372,7 +372,7 @@ func (l *Layout) drawNode(c canvas, n *placed, cx, cy, line float32) {
 	case ShapeCircle, ShapeDoubleCircle:
 		shape(circle(cx, cy, w/2))
 		if n.node.Shape == ShapeDoubleCircle {
-			c.path(circle(cx, cy, w/2-4*k), ui.Color{}, stroke, line, dashed)
+			c.path(circle(cx, cy, w/2-4*k), mygostyle.Color{}, stroke, line, dashed)
 		}
 	case ShapeDiamond:
 		shape(polygon(cx, top, left+w, cy, cx, top+h, left, cy))
@@ -407,11 +407,11 @@ func (l *Layout) drawNode(c canvas, n *placed, cx, cy, line float32) {
 		var rim outline
 		rim.move(left, top+ry)
 		rim.cube(left, top+ry*2.3, left+w, top+ry*2.3, left+w, top+ry)
-		c.path(rim, ui.Color{}, stroke, line, dashed)
+		c.path(rim, mygostyle.Color{}, stroke, line, dashed)
 	case ShapeSubroutine:
 		c.rect(left, top, w, h, 2*k, fill, stroke, line, dashed)
 		for _, bx := range []float32{left + 8*k, left + w - 8*k} {
-			c.path(polyline([][2]float32{{bx, top}, {bx, top + h}}), ui.Color{}, stroke, line, false)
+			c.path(polyline([][2]float32{{bx, top}, {bx, top + h}}), mygostyle.Color{}, stroke, line, false)
 		}
 	case ShapeNote:
 		noteFill, noteLine := l.color(inkOf(inkNoteFill)), l.color(inkOf(inkNoteLine))
@@ -420,14 +420,14 @@ func (l *Layout) drawNode(c canvas, n *placed, cx, cy, line float32) {
 		}
 		c.rect(left, top, w, h, 2*k, noteFill, noteLine, thin, dashed)
 	case ShapeStart:
-		c.path(circle(cx, cy, w/2), st.Edge, ui.Color{}, 0, false)
+		c.path(circle(cx, cy, w/2), st.Edge, mygostyle.Color{}, 0, false)
 		return
 	case ShapeEnd:
 		c.path(circle(cx, cy, w/2-line/2), l.paper(), st.Edge, line, false)
-		c.path(circle(cx, cy, w/2-4.5*k), st.Edge, ui.Color{}, 0, false)
+		c.path(circle(cx, cy, w/2-4.5*k), st.Edge, mygostyle.Color{}, 0, false)
 		return
 	case ShapeBar:
-		c.rect(left, top, w, h, 2*k, st.Edge, ui.Color{}, 0, false)
+		c.rect(left, top, w, h, 2*k, st.Edge, mygostyle.Color{}, 0, false)
 		return
 	case ShapeClass:
 		l.drawClass(c, n, left, top, fill, stroke, ink, line, dashed)
@@ -444,7 +444,7 @@ func (l *Layout) drawNode(c canvas, n *placed, cx, cy, line float32) {
 func inkOf(role inkRole) ink { return ink{role: role} }
 
 // drawClass 画类图的类：名称栏居中，属性栏与方法栏左对齐，栏与栏之间一条横线。
-func (l *Layout) drawClass(c canvas, n *placed, left, top float32, fill, stroke, ink ui.Color, line float32, dashed bool) {
+func (l *Layout) drawClass(c canvas, n *placed, left, top float32, fill, stroke, ink mygostyle.Color, line float32, dashed bool) {
 	k := l.k
 	c.rect(left, top, n.w, n.h, 3*k, fill, stroke, line, dashed)
 	cx := left + n.w/2
@@ -462,7 +462,7 @@ func (l *Layout) drawClass(c canvas, n *placed, left, top float32, fill, stroke,
 		if n.secH[i] == 0 {
 			continue
 		}
-		c.path(polyline([][2]float32{{left, y}, {left + n.w, y}}), ui.Color{}, stroke, line, false)
+		c.path(polyline([][2]float32{{left, y}, {left + n.w, y}}), mygostyle.Color{}, stroke, line, false)
 		for j, s := range sec {
 			l.block(c, []string{s}, left+12*k, y+5*k+(float32(j)+.5)*l.lineH, -1, ink, false)
 		}
@@ -471,19 +471,19 @@ func (l *Layout) drawClass(c canvas, n *placed, left, top float32, fill, stroke,
 }
 
 // drawEntity 画 ER 图的实体：名称栏用节点底色，属性行用纸色，各列左对齐。
-func (l *Layout) drawEntity(c canvas, n *placed, left, top float32, fill, stroke, ink ui.Color, line float32, dashed bool) {
+func (l *Layout) drawEntity(c canvas, n *placed, left, top float32, fill, stroke, ink mygostyle.Color, line float32, dashed bool) {
 	k := l.k
 	radius := 3 * k
-	c.rect(left, top, n.w, n.h, radius, fill, ui.Color{}, 0, false)
+	c.rect(left, top, n.w, n.h, radius, fill, mygostyle.Color{}, 0, false)
 	rows := n.node.rows
 	if len(rows) > 0 {
-		c.path(roundRect(left, top+n.headH, n.w, n.h-n.headH, 0, 0, radius, radius), l.paper(), ui.Color{}, 0, false)
+		c.path(roundRect(left, top+n.headH, n.w, n.h-n.headH, 0, 0, radius, radius), l.paper(), mygostyle.Color{}, 0, false)
 		rowH := (n.h - n.headH) / float32(len(rows))
 		muted := l.color(inkOf(inkMuted))
 		for i, row := range rows {
 			y := top + n.headH + float32(i)*rowH
 			if i > 0 {
-				c.path(polyline([][2]float32{{left, y}, {left + n.w, y}}), ui.Color{}, l.style.GroupLine, 1, false)
+				c.path(polyline([][2]float32{{left, y}, {left + n.w, y}}), mygostyle.Color{}, l.style.GroupLine, 1, false)
 			}
 			x := left + 12*k
 			for j, cell := range row {
@@ -499,9 +499,9 @@ func (l *Layout) drawEntity(c canvas, n *placed, left, top float32, fill, stroke
 				}
 			}
 		}
-		c.path(polyline([][2]float32{{left, top + n.headH}, {left + n.w, top + n.headH}}), ui.Color{}, stroke, line, false)
+		c.path(polyline([][2]float32{{left, top + n.headH}, {left + n.w, top + n.headH}}), mygostyle.Color{}, stroke, line, false)
 	}
-	c.rect(left, top, n.w, n.h, radius, ui.Color{}, stroke, line, dashed)
+	c.rect(left, top, n.w, n.h, radius, mygostyle.Color{}, stroke, line, dashed)
 	l.block(c, n.lines, left+n.w/2, top+n.headH/2, 0, ink, true)
 }
 
@@ -607,7 +607,7 @@ func (l *Layout) drawRoute(c canvas, r *route, ox, oy, line float32) {
 			poly = append(poly, b)
 		}
 	}
-	c.path(polyline(poly), ui.Color{}, col, width, dashed)
+	c.path(polyline(poly), mygostyle.Color{}, col, width, dashed)
 	for _, e := range ends {
 		l.endMark(c, e.mark, e.tip, e.ux, e.uy, col, max(1, width))
 		if e.text != "" {
@@ -625,7 +625,7 @@ func (l *Layout) drawRoute(c canvas, r *route, ox, oy, line float32) {
 }
 
 // endMark 在连线端点画标记：tip 贴着节点，(ux, uy) 是指向节点的单位方向。
-func (l *Layout) endMark(c canvas, mark Arrow, tip [2]float32, ux, uy float32, col ui.Color, width float32) {
+func (l *Layout) endMark(c canvas, mark Arrow, tip [2]float32, ux, uy float32, col mygostyle.Color, width float32) {
 	if mark == ArrowNone {
 		return
 	}
@@ -639,8 +639,8 @@ func (l *Layout) endMark(c canvas, mark Arrow, tip [2]float32, ux, uy float32, c
 		o.close()
 		return o
 	}
-	stroke := func(pts ...[2]float32) { c.path(polyline(pts), ui.Color{}, col, width, false) }
-	none := ui.Color{}
+	stroke := func(pts ...[2]float32) { c.path(polyline(pts), mygostyle.Color{}, col, width, false) }
+	none := mygostyle.Color{}
 	switch mark {
 	case ArrowNormal:
 		c.path(poly(at(0, 0), at(9, 5), at(9, -5)), col, none, 0, false)

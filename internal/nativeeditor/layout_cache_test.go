@@ -74,14 +74,14 @@ func TestWysiwygLayoutReusedUntilInputsChange(t *testing.T) {
 
 	// 编辑文本、改宽度、改字号、改折叠状态都应触发重排。
 	laid = ed.flowCount
-	ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "新"})
+	ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "新"})
 	view.Frame()
 	if ed.flowCount <= laid {
 		t.Fatal("编辑正文后未触发重排")
 	}
 
 	laid = ed.flowCount
-	view.SetSize(520, 640)
+	view.Resize(520, 640)
 	view.Frame()
 	if ed.flowCount <= laid {
 		t.Fatal("宽度变化后未触发重排")
@@ -137,7 +137,7 @@ func TestImageCachePrunesRemovedAndRetriesFailed(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		ed.drainImages(nil, t0)
+		ed.drainImages(t0)
 		if ed.remoteN == 0 {
 			break
 		}
@@ -159,7 +159,7 @@ func TestImageCachePrunesRemovedAndRetriesFailed(t *testing.T) {
 	ed.ensureImages(t1)
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		ed.drainImages(nil, t1)
+		ed.drainImages(t1)
 		if ed.ImageReady(flakyURL) {
 			break
 		}

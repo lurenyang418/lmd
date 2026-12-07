@@ -1,6 +1,7 @@
 package nativeeditor
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/richtext"
 )
@@ -50,28 +51,41 @@ func (e *Editor) SetSourceMode(on bool) {
 		e.wysiwygLaid = false
 		e.cache.sourceSpans, e.cache.sourceKinds = nil, nil
 	}
+	e.touch()
 }
 
 // SetSourceSyntax 设置源码着色。回调只读全文，不得改文档；返回的区间按出现顺序覆盖字形。
 func (e *Editor) SetSourceSyntax(fn func(text string) []SourceSpan) {
 	e.sourceSyntax = fn
 	e.sourceLaid = false
+	e.touch()
 }
 
 // SetSourcePalette 设置源码着色。下标与 SourceSpan.Kind 对齐，0 不使用，正文仍用主题文字色。
-func (e *Editor) SetSourcePalette(colors [6]ui.Color) {
+func (e *Editor) SetSourcePalette(colors [6]s.Color) {
 	e.sourcePalette = colors
+	e.touch()
 }
 
 // Scroll 返回内容滚动偏移。源码模式用它确认大纲跳转已经滚离文首。
 // SetSelection 把 reveal 置上后，下一帧 View 才会改这个值。
-func (e *Editor) Scroll() (x, y float32) { return e.scroll.X, e.scroll.Y }
+func (e *Editor) Scroll() (x, y float32) { return e.scrollPos() }
 
-// Bounds 返回最近一帧滚动元素在父容器中的矩形，含侧栏占掉的 X。右边界是 X+W。
-func (e *Editor) Bounds() ui.Rect { return e.bounds }
+// Bounds 返回滚动元素在父容器中的矩形，含侧栏占掉的 X。右边界是 X+W。
+func (e *Editor) Bounds() ui.Rect {
+	if e.scrollBox.Valid() {
+		if b := e.scrollBox.Bounds(); b.W > 0 || b.H > 0 {
+			return b
+		}
+	}
+	return e.bounds
+}
 
 // ScrollOffset 返回纵向滚动偏移，与 Scroll 的 y 相同。
-func (e *Editor) ScrollOffset() float32 { return e.scroll.Y }
+func (e *Editor) ScrollOffset() float32 {
+	_, y := e.scrollPos()
+	return y
+}
 
 // ScrollPending 报告 SetSelection、查找或编辑之后，光标是否还等着滚进视野。
 // View 处理完滚动后为 false。

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -69,8 +70,8 @@ func TestDecodeSVGOverlays(t *testing.T) {
 func TestPaintSVGPicture(t *testing.T) {
 	pic := DecodeSVG(drawioSVG(t))
 	render := func(dark bool) *image.RGBA {
-		view := func(c *ui.Context) {
-			ui.Box(c).Size(240, 140).Background(ui.RGB(30, 30, 30)).Draw(func(p *ui.Painter, r ui.Rect) {
+		view := func() {
+			ui.Box().Style(s.Width(240), s.Height(140), s.Background(s.RGB(30, 30, 30))).Draw(func(p *ui.Painter, r ui.Rect) {
 				pic.paint(p, ui.Rect{X: r.X + 20, Y: r.Y + 20, W: 200, H: 100}, dark)
 			})
 		}
@@ -108,7 +109,7 @@ func TestWikiImageUsesAuthorizedReader(t *testing.T) {
 		}
 		return nil
 	})
-	tt := ui.NewTester(func(c *ui.Context) { ed.View(c) }, 800, 600)
+	tt := ui.NewTester(func() { ed.View() }, 800, 600)
 	tt.Frame()
 	if len(asked) != 2 || asked[0] != "%E5%9B%BE%201.drawio.svg" || asked[1] != "a.png" {
 		t.Fatalf("嵌入图片应按转义后的相对地址交给授权回调：%v", asked)
@@ -154,7 +155,7 @@ func TestDecodeSVGLightSchemeAndPaintGuards(t *testing.T) {
 	if pic == nil || len(pic.texts) != 1 {
 		t.Fatalf("含 light-dark() 的 SVG 应正常解析：%+v", pic)
 	}
-	if pic.texts[0].color != ui.RGB(0x11, 0x22, 0x33) {
+	if pic.texts[0].color != s.RGB(0x11, 0x22, 0x33) {
 		t.Fatalf("文字颜色应采用 light-dark() 的浅色分支：%v", pic.texts[0].color)
 	}
 
@@ -163,8 +164,8 @@ func TestDecodeSVGLightSchemeAndPaintGuards(t *testing.T) {
 	nilPic.paint(nil, ui.Rect{W: 100, H: 100}, false)
 	pic.paint(nil, ui.Rect{W: 100, H: 100}, false)
 	empty := &Picture{w: 100, h: 50}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Size(100, 50).Draw(func(p *ui.Painter, r ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(100), s.Height(50)).Draw(func(p *ui.Painter, r ui.Rect) {
 			empty.paint(p, r, true)
 			pic.paint(p, ui.Rect{W: 0, H: 50}, false)
 			pic.paint(p, ui.Rect{W: float32(math.NaN()), H: 50}, false)

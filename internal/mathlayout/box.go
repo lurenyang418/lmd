@@ -3,6 +3,7 @@ package mathlayout
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	ot "github.com/go-text/typesetting/font/opentype"
 )
@@ -82,12 +83,12 @@ func (b *Box) add(k *Box, x, y float32) {
 }
 
 // Paint 把公式画在 (x, baseline) 处，使用颜色 c；公式里用 \color 指定了颜色的部分除外。
-func (b *Box) Paint(p *ui.Painter, x, baseline float32, c ui.Color) {
+func (b *Box) Paint(p *ui.Painter, x, baseline float32, c s.Color) {
 	if b == nil || p == nil {
 		return
 	}
 	if b.tinted {
-		c = ui.Color{R: b.tint[0], G: b.tint[1], B: b.tint[2], A: c.A}
+		c = s.RGBA(b.tint[0], b.tint[1], b.tint[2], float32(c.A)/255)
 	}
 	if len(b.glyphs) > 0 {
 		p.Glyphs(b.glyphs, x, baseline, c)

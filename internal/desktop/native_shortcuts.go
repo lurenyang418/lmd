@@ -21,15 +21,11 @@ func nativeApplicationMenu(app *nativeApp) *mygo.Menu {
 			{ID: "settings", Label: "设置…", Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				// 菜单始终打开设置，快捷键仍由用户自定义绑定处理。
 				app.settingsOn = true
-				if win := app.window(); win != nil {
-					win.Invalidate()
-				}
+				app.notify()
 			}},
 			{ID: "check-updates", Label: "检查更新", Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				app.checkUpdate()
-				if win := app.window(); win != nil {
-					win.Invalidate()
-				}
+				app.notify()
 			}},
 			mygo.Separator(),
 			{Role: mygo.RoleServices},
@@ -44,7 +40,6 @@ func nativeApplicationMenu(app *nativeApp) *mygo.Menu {
 			{ID: "close-tab", Label: "关闭当前标签", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
 				if win != nil && win == app.window() && !app.settingsOn {
 					app.command("close-tab")
-					win.Invalidate()
 				}
 			}},
 		}},
@@ -66,29 +61,29 @@ const (
 // nativeShortcuts 是可自定义的快捷键绑定。写法如 "Mod-Shift-s"：
 // Mod 在 macOS 是 ⌘，其他平台是 Ctrl。
 type nativeShortcuts struct {
-	Save        string `json:"save"`
-	SaveAs      string `json:"saveAs"`
-	Open        string `json:"open"`
-	New         string `json:"new"`
-	Close       string `json:"close"`
-	Find        string `json:"find"`
-	FindReplace string `json:"findReplace"`
-	Bold        string `json:"bold"`
-	Italic      string `json:"italic"`
-	Strike      string `json:"strike"`
-	Code        string `json:"code"`
-	Heading1    string `json:"heading1"`
-	Heading2    string `json:"heading2"`
-	Heading3    string `json:"heading3"`
-	Quote       string `json:"quote"`
-	CodeBlock   string `json:"codeBlock"`
-	Link        string `json:"link"`
-	Image       string `json:"image"`
-	Source      string `json:"source"`
-	FocusMode   string `json:"focusMode"`
-	FontInc      string `json:"fontInc"`
-	FontDec      string `json:"fontDec"`
-	FontReset    string `json:"fontReset"`
+	Save           string `json:"save"`
+	SaveAs         string `json:"saveAs"`
+	Open           string `json:"open"`
+	New            string `json:"new"`
+	Close          string `json:"close"`
+	Find           string `json:"find"`
+	FindReplace    string `json:"findReplace"`
+	Bold           string `json:"bold"`
+	Italic         string `json:"italic"`
+	Strike         string `json:"strike"`
+	Code           string `json:"code"`
+	Heading1       string `json:"heading1"`
+	Heading2       string `json:"heading2"`
+	Heading3       string `json:"heading3"`
+	Quote          string `json:"quote"`
+	CodeBlock      string `json:"codeBlock"`
+	Link           string `json:"link"`
+	Image          string `json:"image"`
+	Source         string `json:"source"`
+	FocusMode      string `json:"focusMode"`
+	FontInc        string `json:"fontInc"`
+	FontDec        string `json:"fontDec"`
+	FontReset      string `json:"fontReset"`
 	ExportHTML     string `json:"exportHTML"`
 	ExportPDF      string `json:"exportPDF"`
 	ShortcutHelp   string `json:"shortcutHelp"`

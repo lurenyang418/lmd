@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/nativeeditor"
 	"leafmark/internal/workspace"
@@ -55,7 +56,7 @@ func TestSourceModeTogglesWithoutChangingDocument(t *testing.T) {
 		t.Fatal("源码模式下的排版命令应给出提示")
 	}
 	source.SetSelection(len([]rune(source.Text())), len([]rune(source.Text())))
-	source.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "追加\n"})
+	source.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "追加\n"})
 	app.command("source")
 	if _, ok := app.active().editor.(*stubEditor); !ok || app.active().editor.Markdown() != "# 标题\n\n正文\n追加\n" {
 		t.Fatalf("回到原位编辑后正文错误：%q", app.active().editor.Markdown())
@@ -457,7 +458,7 @@ func TestExportStyleMatchesNativeColors(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		theme := nativeTheme(dark)
 		css := exportThemeStyle(dark)
-		for name, color := range map[string]ui.Color{
+		for name, color := range map[string]style.Color{
 			"paper": theme.Background, "ink": theme.Text, "heading": theme.Text,
 			"muted": theme.TextMuted, "accent": theme.Accent, "surface": theme.Surface,
 			"border": theme.Border, "rule": nativeeditor.QuoteRule(theme),

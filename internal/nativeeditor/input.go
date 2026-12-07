@@ -17,115 +17,290 @@ func wordModifier() ui.Modifiers {
 	return ui.Ctrl
 }
 
-func (e *Editor) onInput(services ui.Services) func(ui.InputEvent) bool {
-	return func(ev ui.InputEvent) bool {
-		switch ev.Kind {
-		case ui.InputPointerDown, ui.InputPointerMove, ui.InputPointerUp, ui.InputScroll:
-			e.hoverX, e.hoverY, e.hoverMods, e.hovered = ev.X, ev.Y, ev.Mods, true
-		case ui.InputKeyDown, ui.InputKeyUp:
-			e.hoverMods = ev.Mods
-		}
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			x, y := ev.X+e.scroll.X, ev.Y+e.scroll.Y
-			if ev.Button != 0 {
-				// 右键落在选区之外时先把光标移过去，菜单才作用于点到的位置。
-				if off, sel := e.lay.hit(x, y), e.selection(); off < sel.Start || off > sel.End {
-					e.anchor, e.focus = off, off
-					e.hasGoalX = false
-				}
-				return false
-			}
-			if e.toggleTaskAt(x, y) {
-				return true
-			}
-			e.pressHot = hot{}
-			if h := e.hotAt(x, y); ev.Clicks == 1 && e.clickable(h, ev.Mods) {
-				e.pressHot = h
-			}
-			off := e.lay.hit(x, y)
-			if ev.Clicks == 2 && e.requestRawEdit(off) {
-				return true
-			}
-			if ev.Clicks >= 3 {
-				e.selectLine(off)
-			} else if ev.Clicks == 2 {
-				e.selectWord(off)
-			} else {
-				e.anchor, e.focus = off, off
-			}
-			e.dragging = true
-			e.hasGoalX = false
-			e.cancelCompose()
-			if e.pressHot.kind != hotDetails {
-				e.reveal = true
-			}
-			return true
-		case ui.InputPointerMove:
-			if !e.dragging || ev.Button < 0 {
-				// 悬停：只在指针形状变化时要一帧。
-				return e.updatePointer(ev.X+e.scroll.X, ev.Y+e.scroll.Y, ev.Mods)
-			}
-			e.focus = e.lay.hit(ev.X+e.scroll.X, ev.Y+e.scroll.Y)
-			e.hasGoalX = false
-			e.reveal = true
-			e.hand = e.hand && e.anchor == e.focus // 拖出选区后恢复文本指针
-			return true
-		case ui.InputPointerUp:
-			x, y := ev.X+e.scroll.X, ev.Y+e.scroll.Y
-			h := e.pressHot
-			e.dragging, e.pressHot = false, hot{}
-			if h.kind != hotNone && ev.Button == 0 && e.anchor == e.focus && e.hotAt(x, y) == h {
-				e.activate(services, h)
-			}
-			e.updatePointer(x, y, ev.Mods)
-			return true
-		case ui.InputKeyUp:
-			// 松开 Mod 后链接不再可点，指针形状跟着变。
-			if e.updatePointer(ev.X+e.scroll.X, ev.Y+e.scroll.Y, ev.Mods) {
-				services.Invalidate()
-			}
-			return false
-		case ui.InputScroll:
-			// 内容在指针下滚过，下一帧按新位置重算指针形状。
-			services.Invalidate()
-			return false
-		case ui.InputKeyDown:
-			if e.updatePointer(ev.X+e.scroll.X, ev.Y+e.scroll.Y, ev.Mods) {
-				services.Invalidate()
-			}
-			return e.onKey(services, ev)
-		case ui.InputText:
-			if e.readOnly {
-				return false
-			}
-			e.insertText(ev.Text)
-			return true
-		case ui.InputCompose:
-			if e.readOnly {
-				return false
-			}
-			e.compose = ev.Text
-			e.comCaret = ev.Caret
-			if ev.Text == "" {
-				e.comCaret = 0
-			}
-			e.reveal = true
-			return true
-		case ui.InputCommand:
-			return e.onCommand(services, ev.Text)
-		default:
-			return false
-		}
+type editorTextClient struct {
+	e *Editor
+	c *ui.Context
+}
+
+func (tc *editorTextClient) InsertText(s string, replace bool, from, to int) {
+	e := tc.e
+	if e.readOnly {
+		return
+	}
+	if replace {
+		e.applyClientRange(from, to)
+	}
+	e.insertText(s)
+	e.touch()
+}
+
+func (tc *editorTextClient) Compose(s string, caret int, replace bool, from, to int) {
+	e := tc.e
+	if e.readOnly {
+		return
+	}
+	if replace {
+		e.applyClientRange(from, to)
+	}
+	e.compose = s
+	e.comCaret = caret
+	if s == "" {
+		e.comCaret = 0
+	}
+	e.reveal = true
+	e.touch()
+}
+
+func (tc *editorTextClient) EndComposition() {
+	if tc.e.compose != "" {
+		tc.e.cancelCompose()
+		tc.e.touch()
 	}
 }
 
-func (e *Editor) onKey(services ui.Services, ev ui.InputEvent) bool {
-	mods := ev.Mods &^ ui.Shift
+func (tc *editorTextClient) TextInputState() ui.TextInputState {
+	e := tc.e
+	cr := e.caretRect()
+	bounds := e.bounds
+	if e.scrollBox.Valid() {
+		bounds = e.scrollBox.Bounds()
+	}
+	sx, sy := e.scrollPos()
+	sel := e.selection()
+	return ui.TextInputState{
+		Caret:     ui.Rect{X: bounds.X + cr[0] - sx, Y: bounds.Y + cr[1] - sy, W: 1, H: cr[3]},
+		Text:      e.doc.Text(),
+		Start:     sel.Start,
+		End:       sel.End,
+		Multiline: true,
+	}
+}
+
+func (tc *editorTextClient) Command(name string, run bool) bool {
+	e := tc.e
+	if e.readOnly && name != "copy" && name != "selectAll" {
+		return false
+	}
+	switch name {
+	case "copy", "cut":
+		sel := e.selection()
+		if sel.Start == sel.End {
+			return false
+		}
+		if !run {
+			return true
+		}
+	case "paste", "selectAll", "undo", "redo", "delete":
+		if !run {
+			return true
+		}
+	default:
+		return false
+	}
+	ok := e.onCommand(tc.c, name)
+	if ok {
+		e.touch()
+	}
+	return ok
+}
+
+func (tc *editorTextClient) KeyReleased(ev ui.KeyEvent) bool {
+	return tc.e.onKeyUpEvent(tc.c, ev)
+}
+
+func (e *Editor) applyClientRange(from, to int) {
+	n := e.doc.Len()
+	from = min(max(from, 0), n)
+	to = min(max(to, from), n)
+	e.anchor, e.focus = from, to
+	e.hasGoalX = false
+}
+
+func (e *Editor) onPointer(c *ui.Context, ev ui.PointerEvent) {
+	e.hoverX, e.hoverY, e.hoverMods, e.hovered = ev.X, ev.Y, ev.Mods, true
+	sx, sy := e.scrollPos()
+	switch ev.Kind {
+	case ui.PointerPress:
+		e.handlePointerDown(ev.X+sx, ev.Y+sy, ev.Button, ev.Clicks, ev.Mods)
+		e.touch()
+	case ui.PointerMove:
+		if !e.dragging || ev.Button < 0 {
+			e.updatePointer(ev.X+sx, ev.Y+sy, ev.Mods)
+			e.syncCursor()
+			return
+		}
+		e.focus = e.lay.hit(ev.X+sx, ev.Y+sy)
+		e.hasGoalX = false
+		e.reveal = true
+		e.hand = e.hand && e.anchor == e.focus // 拖出选区后恢复文本指针
+		e.syncCursor()
+		e.touch()
+	case ui.PointerRelease:
+		e.handlePointerUp(c, ev.X+sx, ev.Y+sy, ev.Button, ev.Mods)
+		e.syncCursor()
+		e.touch()
+	case ui.PointerCancel:
+		e.dragging, e.pressHot = false, hot{}
+		e.touch()
+	}
+}
+
+func (e *Editor) onPointerMove(c *ui.Context, x, y float32) {
+	mods := ui.Modifiers(0)
+	if c != nil {
+		mods = c.Modifiers()
+	}
+	e.hoverX, e.hoverY, e.hoverMods, e.hovered = x, y, mods, true
+	sx, sy := e.scrollPos()
+	e.updatePointer(x+sx, y+sy, mods)
+	e.syncCursor()
+}
+
+func (e *Editor) onKeyEvent(c *ui.Context, ev ui.KeyEvent) bool {
+	e.hoverMods = ev.Mods
+	if e.hovered {
+		sx, sy := e.scrollPos()
+		e.updatePointer(e.hoverX+sx, e.hoverY+sy, ev.Mods)
+		e.syncCursor()
+	}
+	taken := e.onKey(c, ev.Key, ev.Mods)
+	if taken {
+		e.touch()
+	}
+	return taken
+}
+
+func (e *Editor) onKeyUpEvent(c *ui.Context, ev ui.KeyEvent) bool {
+	e.hoverMods = ev.Mods
+	if e.hovered {
+		sx, sy := e.scrollPos()
+		e.updatePointer(e.hoverX+sx, e.hoverY+sy, ev.Mods)
+		e.syncCursor()
+	}
+	return false
+}
+
+func (e *Editor) onScrollEvent(c *ui.Context, ev ui.ScrollEvent) bool {
+	e.hoverX, e.hoverY, e.hoverMods, e.hovered = ev.X, ev.Y, ev.Mods, true
+	return false
+}
+
+func (e *Editor) handlePointerDown(x, y float32, button, clicks int, mods ui.Modifiers) bool {
+	if button != 0 {
+		// 右键落在选区之外时先把光标移过去，菜单才作用于点到的位置。
+		if off, sel := e.lay.hit(x, y), e.selection(); off < sel.Start || off > sel.End {
+			e.anchor, e.focus = off, off
+			e.hasGoalX = false
+		}
+		return false
+	}
+	if e.toggleTaskAt(x, y) {
+		return true
+	}
+	e.pressHot = hot{}
+	if h := e.hotAt(x, y); clicks == 1 && e.clickable(h, mods) {
+		e.pressHot = h
+	}
+	off := e.lay.hit(x, y)
+	if clicks == 2 && e.requestRawEdit(off) {
+		return true
+	}
+	if clicks >= 3 {
+		e.selectLine(off)
+	} else if clicks == 2 {
+		e.selectWord(off)
+	} else {
+		e.anchor, e.focus = off, off
+	}
+	e.dragging = true
+	e.hasGoalX = false
+	e.cancelCompose()
+	if e.pressHot.kind != hotDetails {
+		e.reveal = true
+	}
+	return true
+}
+
+func (e *Editor) handlePointerUp(c *ui.Context, x, y float32, button int, mods ui.Modifiers) bool {
+	h := e.pressHot
+	e.dragging, e.pressHot = false, hot{}
+	if h.kind != hotNone && button == 0 && e.anchor == e.focus && e.hotAt(x, y) == h {
+		e.activate(c, h)
+	}
+	e.updatePointer(x, y, mods)
+	return true
+}
+
+func (e *Editor) handleInput(c *ui.Context, ev ui.InputEvent) bool {
+	sx, sy := e.scrollPos()
+	switch ev.Kind {
+	case ui.InputPointerDown, ui.InputPointerUp:
+		e.hoverX, e.hoverY, e.hoverMods, e.hovered = ev.X, ev.Y, ev.Mods, true
+	case ui.InputKeyDown, ui.InputKeyUp:
+		e.hoverMods = ev.Mods
+	}
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		taken := e.handlePointerDown(ev.X+sx, ev.Y+sy, ev.Button, ev.Clicks, ev.Mods)
+		e.touch()
+		return taken
+	case ui.InputPointerUp:
+		taken := e.handlePointerUp(c, ev.X+sx, ev.Y+sy, ev.Button, ev.Mods)
+		e.syncCursor()
+		e.touch()
+		return taken
+	case ui.InputKeyUp:
+		if e.hovered {
+			e.updatePointer(e.hoverX+sx, e.hoverY+sy, ev.Mods)
+			e.syncCursor()
+		}
+		return false
+	case ui.InputKeyDown:
+		if e.hovered {
+			e.updatePointer(e.hoverX+sx, e.hoverY+sy, ev.Mods)
+			e.syncCursor()
+		}
+		taken := e.onKey(c, ev.Key, ev.Mods)
+		if taken {
+			e.touch()
+		}
+		return taken
+	case ui.InputText:
+		if e.readOnly {
+			return false
+		}
+		e.insertText(ev.Text)
+		e.touch()
+		return true
+	case ui.InputCompose:
+		if e.readOnly {
+			return false
+		}
+		e.compose = ev.Text
+		e.comCaret = ev.Caret
+		if ev.Text == "" {
+			e.comCaret = 0
+		}
+		e.reveal = true
+		e.touch()
+		return true
+	case ui.InputCommand:
+		taken := e.onCommand(c, ev.Text)
+		if taken {
+			e.touch()
+		}
+		return taken
+	default:
+		return false
+	}
+}
+
+func (e *Editor) onKey(c *ui.Context, key ui.Key, evMods ui.Modifiers) bool {
+	mods := evMods &^ ui.Shift
 	word := mods == e.wordMod
 	if e.readOnly {
 		// 阅读模式只保留移动、全选和复制，其余按键交还给窗口的快捷键。
-		switch ev.Key {
+		switch key {
 		case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd:
 		case ui.KeyA, ui.KeyC:
 			if mods != ui.Cmd {
@@ -135,9 +310,9 @@ func (e *Editor) onKey(services ui.Services, ev ui.InputEvent) bool {
 			return false
 		}
 	}
-	switch ev.Key {
+	switch key {
 	case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd:
-		e.move(ev.Key, ev.Mods&ui.Shift != 0, word || mods == ui.Cmd)
+		e.move(key, evMods&ui.Shift != 0, word || mods == ui.Cmd)
 		return true
 	case ui.KeyBackspace:
 		e.backspace(word)
@@ -167,7 +342,7 @@ func (e *Editor) onKey(services ui.Services, ev ui.InputEvent) bool {
 		if mods != 0 {
 			return false
 		}
-		return e.tabKey(ev.Mods&ui.Shift != 0)
+		return e.tabKey(evMods&ui.Shift != 0)
 	case ui.KeyEscape:
 		return false
 	case ui.KeyA:
@@ -178,21 +353,21 @@ func (e *Editor) onKey(services ui.Services, ev ui.InputEvent) bool {
 		}
 	case ui.KeyC:
 		if mods == ui.Cmd {
-			e.copy(services, false)
+			e.copy(c, false)
 			return true
 		}
 	case ui.KeyX:
 		if mods == ui.Cmd {
-			e.copy(services, true)
+			e.copy(c, true)
 			return true
 		}
 	case ui.KeyV:
 		if mods == ui.Cmd {
-			e.paste(services)
+			e.paste(c)
 			return true
 		}
 	case ui.KeyZ:
-		if ev.Mods&ui.Shift != 0 && ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
+		if evMods&ui.Shift != 0 && evMods&(ui.Cmd|ui.Ctrl) != 0 {
 			e.Redo()
 			return true
 		}
@@ -215,17 +390,17 @@ func (e *Editor) onKey(services ui.Services, ev ui.InputEvent) bool {
 	return mods == 0 || (runtime.GOOS == "darwin" && mods == ui.Alt)
 }
 
-func (e *Editor) onCommand(services ui.Services, name string) bool {
+func (e *Editor) onCommand(c *ui.Context, name string) bool {
 	if e.readOnly && name != "copy" && name != "selectAll" {
 		return false
 	}
 	switch name {
 	case "copy":
-		e.copy(services, false)
+		e.copy(c, false)
 	case "cut":
-		e.copy(services, true)
+		e.copy(c, true)
 	case "paste":
-		e.paste(services)
+		e.paste(c)
 	case "selectAll":
 		e.anchor, e.focus = 0, e.doc.Len()
 		e.hasGoalX = false
@@ -692,8 +867,8 @@ func (e *Editor) replaceSelection(text string) {
 // 只有 InputText 能提交输入法内容；移动和删除仅取消预编辑串。
 func (e *Editor) cancelCompose() { e.compose = ""; e.comCaret = 0 }
 
-func (e *Editor) copy(services ui.Services, cut bool) {
-	if services == (ui.Services{}) {
+func (e *Editor) copy(c *ui.Context, cut bool) {
+	if c == nil {
 		return
 	}
 	cut = cut && !e.readOnly
@@ -701,7 +876,7 @@ func (e *Editor) copy(services ui.Services, cut bool) {
 	if sel.Start == sel.End {
 		return
 	}
-	services.WriteClipboard(e.doc.SliceMarkdown(sel))
+	c.Clipboard().SetText(e.doc.SliceMarkdown(sel))
 	if cut {
 		out := e.doc.Delete(sel.Start, sel.End)
 		e.anchor, e.focus = out.Start, out.End
@@ -711,11 +886,11 @@ func (e *Editor) copy(services ui.Services, cut bool) {
 	}
 }
 
-func (e *Editor) paste(services ui.Services) {
-	if services == (ui.Services{}) || e.readOnly {
+func (e *Editor) paste(c *ui.Context) {
+	if c == nil || e.readOnly {
 		return
 	}
-	text := services.ReadClipboard()
+	text := c.Clipboard().Text()
 	if text == "" {
 		return
 	}
@@ -781,22 +956,29 @@ func (e *Editor) blockBox(index int) blockBox {
 	return blockBoxIn(e.lay, index)
 }
 
-func (e *Editor) keepCaretVisible() {
+func (e *Editor) keepCaretVisible() (float32, float32) {
 	r := e.caretRect()
+	sx, sy := e.scrollPos()
+	nx, ny := sx, sy
 	if e.typewriter {
-		e.scroll.Y = r[1] + r[3]/2 - e.viewH/2
+		ny = r[1] + r[3]/2 - e.viewH/2
 	}
-	if r[1] < e.scroll.Y {
-		e.scroll.Y = max(0, r[1]-24)
+	if r[1] < ny {
+		ny = max(0, r[1]-24)
 	}
-	if r[1]+r[3] > e.scroll.Y+e.viewH {
-		e.scroll.Y = max(0, r[1]+r[3]-e.viewH+24)
+	if r[1]+r[3] > ny+e.viewH {
+		ny = max(0, r[1]+r[3]-e.viewH+24)
 	}
-	e.scroll.Y = max(0, min(e.scroll.Y, max(0, e.lay.height-e.viewH)))
-	if r[0] < e.scroll.X {
-		e.scroll.X = max(0, r[0]-24)
+	ny = max(0, min(ny, max(0, e.lay.height-e.viewH)))
+	if r[0] < nx {
+		nx = max(0, r[0]-24)
 	}
-	if r[0]+1 > e.scroll.X+e.width {
-		e.scroll.X = max(0, r[0]+25-e.width)
+	if r[0]+1 > nx+e.width {
+		nx = max(0, r[0]+25-e.width)
 	}
+	if e.scroll != nil && (nx != sx || ny != sy) {
+		e.scroll.ScrollTo(nx, ny)
+		e.scrollX, e.scrollY = nx, ny
+	}
+	return nx, ny
 }

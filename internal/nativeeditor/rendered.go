@@ -8,6 +8,7 @@ import (
 	"sync"
 	"weak"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/diagram"
 	"leafmark/internal/mathlayout"
@@ -30,9 +31,9 @@ type mathKey struct {
 type diagramKey struct {
 	src      string
 	width    int
-	text     ui.Color
-	nodeFill ui.Color
-	nodeLine ui.Color
+	text     style.Color
+	nodeFill style.Color
+	nodeLine style.Color
 }
 
 // renderedOrder 记录某张渲染缓存的访问序，达到上限时只淘汰最久未用的一半条目，避免全清造成缓存颠簸。
@@ -161,10 +162,10 @@ func (c *shapeCache) diagram(src string, width float32) *diagram.Layout {
 func DiagramStyle(theme *ui.Theme) diagram.Style {
 	st := diagram.Style{
 		Font: ui.Font{Family: "system-ui, sans-serif", Size: 16}, Text: theme.Text, LabelFill: theme.Background,
-		NodeFill: ui.Hex("#f3e8dd"), NodeLine: ui.Hex("#d6b19a"), Edge: ui.Hex("#9b8b7b"), GroupFill: ui.Hex("#f4f0e8"), GroupLine: ui.Hex("#e0d6c8"),
+		NodeFill: style.Hex("#f3e8dd"), NodeLine: style.Hex("#d6b19a"), Edge: style.Hex("#9b8b7b"), GroupFill: style.Hex("#f4f0e8"), GroupLine: style.Hex("#e0d6c8"),
 	}
 	if theme.Dark {
-		st.NodeFill, st.NodeLine, st.Edge, st.GroupFill, st.GroupLine = ui.Hex("#3a322c"), ui.Hex("#6e5a4c"), ui.Hex("#9c8f82"), ui.Hex("#2b2926"), ui.Hex("#44403b")
+		st.NodeFill, st.NodeLine, st.Edge, st.GroupFill, st.GroupLine = style.Hex("#3a322c"), style.Hex("#6e5a4c"), style.Hex("#9c8f82"), style.Hex("#2b2926"), style.Hex("#44403b")
 	}
 	return st
 }

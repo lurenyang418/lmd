@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/diagram"
 	"leafmark/internal/exporttheme"
@@ -43,9 +44,9 @@ var (
 	sourceDarkPalette  = buildSourcePalette(true)
 )
 
-func buildSourcePalette(dark bool) [6]ui.Color {
+func buildSourcePalette(dark bool) [6]mygostyle.Color {
 	colors := sourcePalette(dark)
-	var palette [6]ui.Color
+	var palette [6]mygostyle.Color
 	palette[sourceHeading] = colors.heading
 	palette[sourceMark] = colors.mark
 	palette[sourceLink] = colors.link
@@ -54,7 +55,7 @@ func buildSourcePalette(dark bool) [6]ui.Color {
 	return palette
 }
 
-func cachedSourcePalette(dark bool) [6]ui.Color {
+func cachedSourcePalette(dark bool) [6]mygostyle.Color {
 	if dark {
 		return sourceDarkPalette
 	}
@@ -88,14 +89,19 @@ func (s *sourceEditor) applyPalette(dark bool) {
 	s.paletteDark = dark
 }
 
-func (s *sourceEditor) View(c *ui.Context) {
-	if dark := c.Theme().Dark; !s.paletteSet || s.paletteDark != dark {
-		s.applyPalette(dark)
-	}
-	box := ui.Box(c).Fill().MinHeight(0)
-	box.Children(func() { s.ed.View(c) })
+func (s *sourceEditor) View() {
+	c := ui.Current()
+	ui.Watch(func() bool { return c.Theme().Dark }, func(dark, _ bool) {
+		if !s.paletteSet || s.paletteDark != dark {
+			s.applyPalette(dark)
+		}
+	})
+	box := ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.MinHeight(0))
+	box.Children(func() { s.ed.View() })
 	s.bounds = box.Bounds()
 }
+
+func (s *sourceEditor) Revision() uint64 { return s.ed.Revision() }
 
 // Bounds 返回编辑区边界。View 尚未布局时为零。
 func (s *sourceEditor) Bounds() ui.Rect { return s.ed.Bounds() }
@@ -119,8 +125,8 @@ func (s *sourceEditor) SetSelection(start, end int) {
 	s.ed.SetSelection(start, end)
 	s.findHit = ""
 }
-func (s *sourceEditor) HandleInput(c *ui.Context, ev ui.InputEvent) bool {
-	taken := s.ed.HandleInput(c, ev)
+func (s *sourceEditor) HandleInput(ev ui.InputEvent) bool {
+	taken := s.ed.HandleInput(ev)
 	if taken && (ev.Kind == ui.InputText || ev.Kind == ui.InputCommand) {
 		s.findHit = ""
 	}
@@ -208,7 +214,7 @@ func (s *sourceEditor) Replace(query, replacement string, all bool) int {
 		return 0
 	}
 	s.ed.SetSelection(0, len([]rune(s.Text())))
-	s.ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: next})
+	s.ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: next})
 	s.findHit = ""
 	return count
 }
@@ -233,7 +239,7 @@ func (s *sourceEditor) append(markdown string) {
 	}
 	at := len([]rune(text))
 	s.ed.SetSelection(at, at)
-	s.ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: suffix})
+	s.ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: suffix})
 }
 
 // sourceMode 报告标签是否处于源码模式。
@@ -272,6 +278,7 @@ func (a *nativeApp) toggleSource() {
 		target := mapModeOffset(markdown, fromSource, oldStart, oldLen, newLen)
 		tab.editor.SetSelection(target, target)
 	}
+	a.notify()
 }
 
 // mapModeOffset 按标题章节的分段比例，把光标偏移从源码或原位模式映射到另一侧；
@@ -339,6 +346,7 @@ func (a *nativeApp) ask(title, hint, initial string, ok func(string)) {
 			ok(raw)
 		}
 	}
+	a.notify()
 }
 
 // askWorkspacePath 在工作区里新建文档或文件夹，parent 是相对工作区根的上级目录。
@@ -444,24 +452,26 @@ func (a *nativeApp) askRename(node workspace.Node) {
 func (a *nativeApp) treeMenu(node workspace.Node) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		if node.Directory {
-			if m.Item("新建文档…").Chosen() {
+			m.Item("新建文档…").OnClick(func() {
 				a.askWorkspacePath("file", node.Path)
-			}
-			if m.Item("新建文件夹…").Chosen() {
+			})
+			m.Item("新建文件夹…").OnClick(func() {
 				a.askWorkspacePath("folder", node.Path)
-			}
+			})
 			m.Separator()
-		} else if m.Item("打开").Chosen() {
-			a.openWorkspace(node.Path)
+		} else {
+			m.Item("打开").OnClick(func() {
+				a.openWorkspace(node.Path)
+			})
 		}
-		if m.Item("重命名…").Chosen() {
+		m.Item("重命名…").OnClick(func() {
 			a.askRename(node)
-		}
-		if m.Item("在文件夹中显示").Chosen() {
+		})
+		m.Item("在文件夹中显示").OnClick(func() {
 			if root := a.workspaceRoot(); root != "" {
 				mygo.Shell.ShowItemInFolder(filepath.Join(root, filepath.FromSlash(node.Path)))
 			}
-		}
+		})
 	}
 }
 
@@ -573,7 +583,7 @@ func exportThemeStyle(dark bool) string {
 	if dark {
 		selector, scheme = ":root.dark", "dark"
 	}
-	hex := func(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A) }
+	hex := func(c mygostyle.Color) string { return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A) }
 	return fmt.Sprintf("%s { color-scheme: %s; --paper: %s; --ink: %s; --heading: %s; --muted: %s; --accent: %s; --surface: %s; --code-surface: %s; --callout: %s; --border: %s; --rule: %s; --bullet: %s; --mark: #e9b94959; }\n",
 		selector, scheme, hex(t.Background), hex(t.Text), hex(t.Text), hex(t.TextMuted), hex(t.Accent), hex(t.Surface),
 		hex(nativeeditor.CodeBackground(t)), hex(nativeeditor.CalloutBackground(t)), hex(t.Border), hex(nativeeditor.QuoteRule(t)), hex(t.TextMuted.Alpha(.75)))
@@ -668,13 +678,13 @@ const (
 func exportDiagramStyleFor(t exporttheme.Theme) diagram.Style {
 	return diagram.Style{
 		Font:       ui.Font{Family: t.DiagramFont, Size: 16},
-		Text:       ui.Hex(t.Ink),
-		LabelFill:  ui.Hex(t.Paper),
-		NodeFill:   ui.Hex(t.DiagramNodeFill),
-		NodeLine:   ui.Hex(t.DiagramNodeLine),
-		Edge:       ui.Hex(t.DiagramEdge),
-		GroupFill:  ui.Hex(t.DiagramGroupFill),
-		GroupLine:  ui.Hex(t.DiagramGroupLine),
+		Text:       mygostyle.Hex(t.Ink),
+		LabelFill:  mygostyle.Hex(t.Paper),
+		NodeFill:   mygostyle.Hex(t.DiagramNodeFill),
+		NodeLine:   mygostyle.Hex(t.DiagramNodeLine),
+		Edge:       mygostyle.Hex(t.DiagramEdge),
+		GroupFill:  mygostyle.Hex(t.DiagramGroupFill),
+		GroupLine:  mygostyle.Hex(t.DiagramGroupLine),
 		Monochrome: t.Monochrome,
 	}
 }
@@ -1029,25 +1039,36 @@ func (a *nativeApp) editRaw(editor rawEditor, index int, source string) {
 		if !a.reading && editor.ReplaceRaw(index, markdown) {
 			a.syncEditor(a.active())
 			a.refreshTitle()
+			a.notify()
 		}
 	}
+	a.notify()
 }
 
-func (a *nativeApp) viewRawEditor(c *ui.Context) {
-	ui.Modal(c, &a.rawOpen, func() {
-		ui.Text(c, "编辑源码").Bold().FontSize(scaled(c, 18))
-		ui.Text(c, "公式、图表与其他扩展语法以 Markdown 原文保存。清空内容会删除这一块。").FontSize(scaled(c, 12)).TextColor(c.Theme().TextMuted)
-		ui.TextArea(c, &a.rawText).Width(520).Height(240).Font(sourceFontFamily).FontSize(scaled(c, 13)).LineHeight(1.6).Label("原文源码").AutoFocus()
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "取消").Border(0, ui.Transparent).Cursor(ui.CursorPointer).Clicked() {
-				a.rawOpen = false
+func (a *nativeApp) viewRawEditor() {
+	ui.Dialog(a.rawOpenSig, func(panel ui.Element) {
+		confirm := func() {
+			a.rawText = a.rawTextSig.Peek()
+			if a.rawOK != nil {
+				a.rawOK(a.rawText)
 			}
-			if ui.PrimaryButton(c, "确定").Cursor(ui.CursorPointer).Clicked() || c.Shortcut(ui.Cmd, ui.KeyEnter) {
-				if a.rawOK != nil {
-					a.rawOK(a.rawText)
-				}
+			a.rawOpen = false
+			a.notify()
+		}
+		panel.OverlayShortcut(ui.Cmd, ui.KeyEnter, confirm)
+		ui.Text("编辑源码").Style(mygostyle.FontWeight(mygostyle.Bold), mygostyle.FontSize(scaledNum(18)))
+		ui.Text("公式、图表与其他扩展语法以 Markdown 原文保存。清空内容会删除这一块。").Style(mygostyle.FontSize(scaledNum(12)), mygostyle.TextColor(mygostyle.Palette.TextMuted))
+		ui.TextArea(a.rawTextSig).
+			OnChange(func() { a.rawText = a.rawTextSig.Peek() }).
+			Label("原文源码").
+			Style(mygostyle.Width(520), mygostyle.Height(240), mygostyle.Font(sourceFontFamily), mygostyle.FontSize(scaledNum(13)), mygostyle.LineHeight(1.6)).
+			AutoFocus()
+		ui.Row().Style(mygostyle.Gap(8), mygostyle.Justify(mygostyle.End)).Children(func() {
+			ui.Button("取消").Style(mygostyle.BorderWidth(0), mygostyle.BorderColor(mygostyle.Transparent), mygostyle.Cursor(mygostyle.CursorPointer)).OnClick(func() {
 				a.rawOpen = false
-			}
+				a.notify()
+			})
+			ui.PrimaryButton("确定").Style(mygostyle.Cursor(mygostyle.CursorPointer)).OnClick(confirm)
 		})
 	})
 }

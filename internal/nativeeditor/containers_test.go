@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/richtext"
 )
@@ -139,7 +140,7 @@ func TestNestedQuoteAndCalloutFrames(t *testing.T) {
 
 func TestContainerOffsetsHitAndVerticalMove(t *testing.T) {
 	ed, tt := newTest(t, "- 甲项\n\n  续段\n- 乙项\n  1. 子一\n\n> 外层\n>\n> > 内层\n\n> [!tip] 标题\n> 提示\n>\n> 再提示\n\n尾注[^a]\n\n[^a]: 定义\n\n    再定义\n")
-	tt.SetSize(640, 1200)
+	tt.Resize(640, 1200)
 	tt.Frame()
 	text := []rune(ed.Text())
 	footnote := offsetOf(t, ed, "a")
@@ -148,7 +149,7 @@ func TestContainerOffsetsHitAndVerticalMove(t *testing.T) {
 			continue
 		}
 		x, y, h := ed.PointForOffset(i)
-		tt.ClickAt(x, y+h/4)
+		tt.ClickAt(ui.Point{X: x, Y: y+h/4})
 		if a, b := ed.Selection(); a != i || b != i {
 			t.Fatalf("容器内偏移 %d（%q）命中 %d", i, string(r), a)
 		}
@@ -242,25 +243,25 @@ func TestFootnoteReferenceAndDefinitionJump(t *testing.T) {
 	// 单击引用跳到定义，指针在引用上是小手。
 	ref := offsetOf(t, ed, "note")
 	x, y, h := ed.PointForOffset(ref)
-	tt.Move(x+2, y+h/2)
-	if tt.Cursor() != ui.CursorPointer {
+	tt.MoveTo(ui.Point{X: x+2, Y: y+h/2})
+	if tt.Cursor() != s.CursorPointer {
 		t.Fatalf("脚注引用上的指针 = %v", tt.Cursor())
 	}
-	tt.ClickAt(x+2, y+h/2)
+	tt.ClickAt(ui.Point{X: x+2, Y: y+h/2})
 	if at, _ := ed.Selection(); at != offsetOf(t, ed, "定义一") {
 		t.Fatalf("点击引用后光标 = %d", at)
 	}
 	// 回跳箭头和编号都跳回引用。
 	back := defs[0].backRect
-	tt.Move(back.X+back.W/2, back.Y+back.H/2)
-	if tt.Cursor() != ui.CursorPointer {
+	tt.MoveTo(ui.Point{X: back.X+back.W/2, Y: back.Y+back.H/2})
+	if tt.Cursor() != s.CursorPointer {
 		t.Fatalf("回跳箭头上的指针 = %v", tt.Cursor())
 	}
-	tt.ClickAt(back.X+back.W/2, back.Y+back.H/2)
+	tt.ClickAt(ui.Point{X: back.X+back.W/2, Y: back.Y+back.H/2})
 	if at, _ := ed.Selection(); at != ref {
 		t.Fatalf("点击回跳后光标 = %d，引用在 %d", at, ref)
 	}
-	tt.ClickAt(defs[1].x+defs[1].labelW/2, defs[1].lineY+defs[1].lineH/2)
+	tt.ClickAt(ui.Point{X: defs[1].x+defs[1].labelW/2, Y: defs[1].lineY+defs[1].lineH/2})
 	if at, _ := ed.Selection(); at != offsetOf(t, ed, "b。") {
 		t.Fatalf("点击编号后光标 = %d", at)
 	}
@@ -286,15 +287,15 @@ func TestPointerShapeFollowsHotContent(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		x, y float32
-		want ui.Cursor
-	}{{"正文", tx, ty, ui.CursorText}, {"编辑模式的链接", lx, ly, ui.CursorText}, {"任务复选框", cx, cy, ui.CursorPointer}, {"任务文字", cx + 40, cy, ui.CursorText}, {"公式块", mx, my, ui.CursorPointer}} {
-		tt.Move(tc.x, tc.y)
+		want s.CursorShape
+	}{{"正文", tx, ty, s.CursorText}, {"编辑模式的链接", lx, ly, s.CursorText}, {"任务复选框", cx, cy, s.CursorPointer}, {"任务文字", cx + 40, cy, s.CursorText}, {"公式块", mx, my, s.CursorPointer}} {
+		tt.MoveTo(ui.Point{X: tc.x, Y: tc.y})
 		if got := tt.Cursor(); got != tc.want {
 			t.Fatalf("%s上的指针 = %v，应为 %v", tc.name, got, tc.want)
 		}
 	}
 	// 按住 Mod 时链接才显示小手；松开后恢复文本指针。
-	tt.Move(tx, ty)
+	tt.MoveTo(ui.Point{X: tx, Y: ty})
 	if !ed.updatePointer(lx, ly, ui.Cmd) || !ed.hand {
 		t.Fatal("按住 Mod 悬停链接应显示小手")
 	}
@@ -305,20 +306,20 @@ func TestPointerShapeFollowsHotContent(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		x, y float32
-		want ui.Cursor
-	}{{"阅读模式的链接", lx, ly, ui.CursorPointer}, {"阅读模式的正文", tx, ty, ui.CursorText}, {"阅读模式的复选框", cx, cy, ui.CursorText}, {"阅读模式的公式块", mx, my, ui.CursorText}} {
-		tt.Move(tc.x, tc.y)
+		want s.CursorShape
+	}{{"阅读模式的链接", lx, ly, s.CursorPointer}, {"阅读模式的正文", tx, ty, s.CursorText}, {"阅读模式的复选框", cx, cy, s.CursorText}, {"阅读模式的公式块", mx, my, s.CursorText}} {
+		tt.MoveTo(ui.Point{X: tc.x, Y: tc.y})
 		if got := tt.Cursor(); got != tc.want {
 			t.Fatalf("%s上的指针 = %v，应为 %v", tc.name, got, tc.want)
 		}
 	}
 	// 从链接上按下并拖选时不保留小手。
-	tt.Press(lx, ly)
-	tt.Move(lx+60, ly)
+	tt.Press(ui.Point{X: lx, Y: ly}, 0)
+	tt.MoveTo(ui.Point{X: lx+60, Y: ly})
 	if a, b := ed.Selection(); a == b || ed.hand {
 		t.Fatalf("拖选应产生选区并恢复文本指针：%d,%d hand=%v", a, b, ed.hand)
 	}
-	tt.Release(lx+60, ly)
+	tt.Release(ui.Point{X: lx+60, Y: ly})
 }
 
 func TestLinkOpensByModeAndModifier(t *testing.T) {
@@ -331,42 +332,42 @@ func TestLinkOpensByModeAndModifier(t *testing.T) {
 		return x + 3, y + h/2
 	}
 	lx, ly := at("链接")
-	tt.ClickAt(lx, ly)
+	tt.ClickAt(ui.Point{X: lx, Y: ly})
 	if a, b := ed.Selection(); len(opened) != 0 || a != b || a != offsetOf(t, ed, "链接") {
 		t.Fatalf("编辑模式普通单击应只放置光标：opened=%v sel=%d,%d", opened, a, b)
 	}
 	// 测试时钟静止，同一位置的连续点击会按双击计数；推进时钟让它们各算一次单击。
 	tt.Advance(time.Second)
-	tt.ClickAtWith(ui.Cmd, lx, ly)
+	tt.Press(ui.Point{X: lx, Y: ly}, ui.Cmd); tt.Release(ui.Point{X: lx, Y: ly})
 	if len(opened) != 1 || opened[0] != "https://example.com/a" {
 		t.Fatalf("Mod+单击应打开链接：%v", opened)
 	}
 	ed.SetReadOnly(true)
 	mx, my := at("邮件")
 	tt.Advance(time.Second)
-	tt.ClickAt(mx, my)
+	tt.ClickAt(ui.Point{X: mx, Y: my})
 	if len(opened) != 2 || opened[1] != "mailto:a@example.com" {
 		t.Fatalf("阅读模式单击应打开链接：%v", opened)
 	}
 	for _, needle := range []string{"本地", "电话", "正文"} {
 		x, y := at(needle)
 		tt.Advance(time.Second)
-		tt.ClickAt(x, y)
+		tt.ClickAt(ui.Point{X: x, Y: y})
 	}
 	if len(opened) != 2 {
 		t.Fatalf("只应打开 http、https、mailto：%v", opened)
 	}
 	// 从链接上拖出选区不算单击。
-	tt.Press(lx, ly)
-	tt.Move(lx+80, ly)
-	tt.Release(lx+80, ly)
+	tt.Press(ui.Point{X: lx, Y: ly}, 0)
+	tt.MoveTo(ui.Point{X: lx+80, Y: ly})
+	tt.Release(ui.Point{X: lx+80, Y: ly})
 	if a, b := ed.Selection(); len(opened) != 2 || a == b {
 		t.Fatalf("拖选不应打开链接：opened=%v sel=%d,%d", opened, a, b)
 	}
 	// 没有设置回调时交给界面库打开。
 	ed.SetOpenLink(nil)
 	tt.Advance(time.Second)
-	tt.ClickAt(lx, ly)
+	tt.ClickAt(ui.Point{X: lx, Y: ly})
 	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != "https://example.com/a" {
 		t.Fatalf("默认应由界面库打开：%v", got)
 	}
@@ -398,20 +399,20 @@ func TestDiagramNodeLinkIsClickable(t *testing.T) {
 	if h := ed.hotAt(hx, hy); h.kind != hotLink || h.value != "https://example.com" {
 		t.Fatalf("节点命中 = %+v", h)
 	}
-	tt.ClickAt(hx, hy)
+	tt.ClickAt(ui.Point{X: hx, Y: hy})
 	if len(opened) != 0 {
 		t.Fatalf("编辑模式普通单击不应打开节点链接：%v", opened)
 	}
 	tt.Advance(time.Second)
-	tt.ClickAtWith(ui.Cmd, hx, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, ui.Cmd); tt.Release(ui.Point{X: hx, Y: hy})
 	// 指针不动，切到阅读模式后下一帧就换成小手。
 	ed.SetReadOnly(true)
 	tt.Frame()
-	if tt.Cursor() != ui.CursorPointer {
+	if tt.Cursor() != s.CursorPointer {
 		t.Fatalf("阅读模式下可点击节点的指针 = %v", tt.Cursor())
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(hx, hy)
+	tt.ClickAt(ui.Point{X: hx, Y: hy})
 	if len(opened) != 2 || opened[0] != "https://example.com" || opened[1] != opened[0] {
 		t.Fatalf("节点链接打开记录 = %v", opened)
 	}
@@ -478,10 +479,10 @@ func TestReadOnlyBlocksEditsButKeepsSelectionAndCopy(t *testing.T) {
 		t.Fatal("阅读模式不应替换原文块")
 	}
 	task := blockOf(t, ed, "任务")
-	tt.ClickAt(task.x+10, task.y+task.h/2)
+	tt.ClickAt(ui.Point{X: task.x+10, Y: task.y+task.h/2})
 	math := ed.lay.blocks[len(ed.lay.blocks)-1]
-	tt.ClickAt(math.x+math.w/2, math.y+math.h/2)
-	tt.ClickAt(math.x+math.w/2, math.y+math.h/2)
+	tt.ClickAt(ui.Point{X: math.x+math.w/2, Y: math.y+math.h/2})
+	tt.ClickAt(ui.Point{X: math.x+math.w/2, Y: math.y+math.h/2})
 	if ed.Markdown() != source || ed.Changed() || edits != 0 || ed.compose != "" {
 		t.Fatalf("阅读模式下文档被改动：%q changed edits=%d compose=%q", ed.Markdown(), edits, ed.compose)
 	}
@@ -504,13 +505,13 @@ func TestReadOnlyBlocksEditsButKeepsSelectionAndCopy(t *testing.T) {
 		t.Fatalf("阅读模式全选 = %d,%d", a, b)
 	}
 	x, y, h := ed.PointForOffset(0)
-	tt.Press(x, y+h/2)
-	tt.Move(x+40, y+h/2)
-	tt.Release(x+40, y+h/2)
+	tt.Press(ui.Point{X: x, Y: y+h/2}, 0)
+	tt.MoveTo(ui.Point{X: x+40, Y: y+h/2})
+	tt.Release(ui.Point{X: x+40, Y: y+h/2})
 	if a, b := ed.Selection(); a != 0 || b <= a {
 		t.Fatalf("阅读模式拖选 = %d,%d", a, b)
 	}
-	tt.RightClickAt(x+10, y+h/2)
+	tt.RightClickAt(ui.Point{X: x+10, Y: y+h/2})
 	if menu := tt.Menu(); len(menu) != 1 || menu[0] != "复制" {
 		t.Fatalf("阅读模式右键菜单 = %v", menu)
 	}
@@ -585,7 +586,7 @@ func TestReferenceLinkAndImageRenderAsOrdinaryContent(t *testing.T) {
 	if got := ed.hotAt(x+3, y+h/2); got.kind != hotLink || got.value != "https://example.com" {
 		t.Fatalf("引用式链接命中 = %+v", got)
 	}
-	tt.ClickAtWith(ui.Cmd, x+3, y+h/2)
+	tt.Press(ui.Point{X: x+3, Y: y+h/2}, ui.Cmd); tt.Release(ui.Point{X: x+3, Y: y+h/2})
 	if len(opened) != 1 {
 		t.Fatalf("引用式链接应可打开：%v", opened)
 	}
@@ -685,9 +686,9 @@ func TestSourceModeKeepsMarkersAndColors(t *testing.T) {
 	if b := ed.Bounds(); b.W < 600 || b.H < 400 {
 		t.Fatalf("Bounds 应是视口矩形：%+v", b)
 	}
-	var colors [6]ui.Color
-	colors[1] = ui.RGB(10, 20, 30)
-	colors[2] = ui.RGB(40, 50, 60)
+	var colors [6]s.Color
+	colors[1] = s.RGB(10, 20, 30)
+	colors[2] = s.RGB(40, 50, 60)
 	ed.SetSourcePalette(colors)
 	var seen []string
 	ed.SetSourceSyntax(func(text string) []SourceSpan {
@@ -720,7 +721,7 @@ func TestSourceModeKeepsMarkersAndColors(t *testing.T) {
 	// 中间插入、删除后全文仍是纯源码，撤销回到原文。
 	at := offsetOf(t, ed, "**甲**")
 	x, y, h := ed.PointForOffset(at)
-	tt.ClickAt(x+1, y+h/2)
+	tt.ClickAt(ui.Point{X: x+1, Y: y+h/2})
 	ed.SetSelection(at, at)
 	before := len(seen)
 	tt.Type("新")
@@ -898,12 +899,12 @@ func TestInlineImageBitmapAndCaret(t *testing.T) {
 	}
 	at := ln.origin + sp.glyphs[0].Cluster
 	x0, y0, h0 := ed.PointForOffset(at)
-	tt.ClickAt(x0+1, y0+h0/2)
+	tt.ClickAt(ui.Point{X: x0+1, Y: y0+h0/2})
 	if a, b := ed.Selection(); a != at || b != at {
 		t.Fatalf("图片左侧光标 = %d,%d，占位在 %d", a, b, at)
 	}
 	x1, y1, h1 := ed.PointForOffset(at + 1)
-	tt.ClickAt(x1-1, y1+h1/2)
+	tt.ClickAt(ui.Point{X: x1-1, Y: y1+h1/2})
 	if a, b := ed.Selection(); a != at+1 || b != at+1 {
 		t.Fatalf("图片右侧光标 = %d,%d", a, b)
 	}
@@ -955,11 +956,11 @@ func TestDetailsFoldKeepsSource(t *testing.T) {
 		t.Fatalf("普通提示块应保持展开：%+v", note)
 	}
 	before := ed.Markdown()
-	tt.Move(box.x+20, box.y+16)
-	if tt.Cursor() != ui.CursorPointer {
+	tt.MoveTo(ui.Point{X: box.x+20, Y: box.y+16})
+	if tt.Cursor() != s.CursorPointer {
 		t.Fatalf("折叠标题上的指针 = %v", tt.Cursor())
 	}
-	tt.ClickAt(box.x+20, box.y+16)
+	tt.ClickAt(ui.Point{X: box.x+20, Y: box.y+16})
 	tt.Frame()
 	var open frame
 	for _, f := range ed.lay.frames {
@@ -980,7 +981,7 @@ func TestDetailsFoldKeepsSource(t *testing.T) {
 	if ed.Markdown() != before || ed.Changed() {
 		t.Fatalf("折叠不应改文档：%q", ed.Markdown())
 	}
-	tt.ClickAt(open.x+20, open.y+16)
+	tt.ClickAt(ui.Point{X: open.x+20, Y: open.y+16})
 	tt.Frame()
 	ed.SetSelection(offsetOf(t, ed, "隐藏正文"), offsetOf(t, ed, "隐藏正文"))
 	tt.Frame()
@@ -997,7 +998,7 @@ func TestDetailsFoldKeepsSource(t *testing.T) {
 		}
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(title.x+20, title.y+16)
+	tt.ClickAt(ui.Point{X: title.x+20, Y: title.y+16})
 	tt.Frame()
 	folded := false
 	for _, f := range ed.lay.frames {
@@ -1045,7 +1046,7 @@ func TestImageLineWithCaptionUsesContentWidth(t *testing.T) {
 			}
 			at := offsetOf(t, ed, "图注")
 			ed.SetSelection(at, at)
-			ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "新增"})
+			ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "新增"})
 			ed.Undo()
 			if ed.Markdown() != source {
 				t.Fatal("编辑图注后撤销应还原图片与原文")
@@ -1070,7 +1071,7 @@ func TestTablePreservesShortColumns(t *testing.T) {
 			t.Fatalf("短列不应被拆行：%s", text)
 		}
 	}
-	view.SetSize(400, 700)
+	view.Resize(400, 700)
 	view.Frame()
 	for _, box := range ed.lay.blocks {
 		if len(box.cols) > 0 && abs32(box.cols[len(box.cols)-1]-box.w) > .1 {

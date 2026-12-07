@@ -60,6 +60,7 @@ func TestUpdateDialogShowsProgressAndRestart(t *testing.T) {
 		{1000, 1000, "下载完成，正在校验并安装更新…", 1},
 	} {
 		app.updateDownloading, app.updateDownloaded, app.updateTotal = true, step.downloaded, step.total
+		app.notify()
 		hint, fraction, shown := app.updateProgress(false)
 		if hint != step.hint || fraction != step.fraction || !shown {
 			t.Fatalf("进度 %d/%d：%q %v %v", step.downloaded, step.total, hint, fraction, shown)
@@ -79,6 +80,7 @@ func TestUpdateDialogShowsProgressAndRestart(t *testing.T) {
 		t.Fatal("Escape 应退出窗口并取消下载")
 	}
 	app.updateOpen = true
+	app.notify()
 	ctx, cancelButton := context.WithCancel(context.Background())
 	defer cancelButton()
 	app.updateCancel = cancelButton
@@ -91,9 +93,11 @@ func TestUpdateDialogShowsProgressAndRestart(t *testing.T) {
 		t.Fatal("取消按钮应退出窗口并取消下载")
 	}
 	app.updateOpen = true
+	app.notify()
 
 	// 安装失败：收起进度条并说明原因，可以重试。
 	app.updateDownloading, app.updateError = false, "安装更新失败，当前版本仍可继续使用，请稍后重试"
+	app.notify()
 	view.Frame()
 	if _, ok := view.Find("更新下载进度"); ok || !view.HasText(app.updateError) || !view.HasText("确定升级") {
 		t.Fatal("失败后应隐藏进度条并保留升级按钮")
@@ -104,6 +108,7 @@ func TestUpdateDialogShowsProgressAndRestart(t *testing.T) {
 	if _, err := app.updates.Install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	app.notify()
 	view.Frame()
 	if _, ok := view.Find("更新下载进度"); !ok || !view.HasText("更新已安装，重启应用即可使用新版本。") || !view.HasText("稍后") || view.HasText("确定升级") {
 		t.Fatalf("安装完成后的窗口不符：%v", view.Texts())
@@ -234,19 +239,19 @@ func TestUpdateNotesBulletTopAlignedAndScrollReset(t *testing.T) {
 	if diff > 1 {
 		t.Fatalf("列表圆点应与首行顶部对齐，而非垂直居中：bullet=%+v item=%+v", bullet, item)
 	}
-	if app.updateNotesScroll.MaxY <= 0 {
-		t.Fatalf("长更新日志应触发可滚动区域：MaxY=%v", app.updateNotesScroll.MaxY)
+	if app.updateNotesScroll.MaxY() <= 0 {
+		t.Fatalf("长更新日志应触发可滚动区域：MaxY=%v", app.updateNotesScroll.MaxY())
 	}
 
-	app.updateNotesScroll.Y = app.updateNotesScroll.MaxY / 2
+	app.updateNotesScroll.ScrollTo(0, app.updateNotesScroll.MaxY()/2)
 	view.Frame()
-	if app.updateNotesScroll.Y <= 0 {
-		t.Fatalf("滚动更新日志后应记录偏移：Y=%v", app.updateNotesScroll.Y)
+	if app.updateNotesScroll.Y() <= 0 {
+		t.Fatalf("滚动更新日志后应记录偏移：Y=%v", app.updateNotesScroll.Y())
 	}
 
 	app.dismissUpdate()
-	if app.updateNotesScroll.Y != 0 || app.updateNotesScroll.MaxY != 0 {
-		t.Fatalf("关闭更新弹窗后应重置滚动状态：%+v", app.updateNotesScroll)
+	if app.updateNotesScroll.Y() != 0 || app.updateNotesScroll.MaxY() != 0 {
+		t.Fatalf("关闭更新弹窗后应重置滚动状态：Y=%v MaxY=%v", app.updateNotesScroll.Y(), app.updateNotesScroll.MaxY())
 	}
 }
 
@@ -302,6 +307,7 @@ func TestUpdateNotesViewCachesParsedMarkdown(t *testing.T) {
 
 	// 更换更新日志后应重新解析一次。
 	app.updates.pending = &mygo.Update{Version: "0.9.9", Notes: "全新日志。"}
+	app.notify()
 	view.Frame()
 	view.Frame()
 	if parses != 2 {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,16 +58,16 @@ func TestRenderSamples(t *testing.T) {
 		}
 		boxes[i] = b
 	}
-	view := func(c *ui.Context) {
-		ui.Box(c).Size(width, float32(height)).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, r ui.Rect) {
+	view := func() {
+		ui.Box().Style(s.Width(width), s.Height(float32(height)), s.Background(s.RGB(255, 255, 255))).Draw(func(p *ui.Painter, r ui.Rect) {
 			for i, b := range boxes {
 				mid := r.Y + float32(i*rowHeight) + rowHeight/2
 				baseline := mid + (b.Ascent-b.Descent)/2
-				b.Paint(p, r.X+24, baseline, ui.RGB(20, 20, 20))
+				b.Paint(p, r.X+24, baseline, s.RGB(20, 20, 20))
 			}
 		})
 	}
-	tt := ui.NewTester(view, width, height)
+	tt := ui.NewTester(view, width, float32(height))
 	tt.SetScale(2)
 	tt.Frame()
 	img := tt.Image()

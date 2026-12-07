@@ -29,7 +29,7 @@ type stubEditor struct {
 	findHit bool
 }
 
-func (e *stubEditor) View(*ui.Context) {}
+func (e *stubEditor) View()            {}
 func (e *stubEditor) Markdown() string { return e.text }
 func (e *stubEditor) Changed() bool    { return e.changed }
 func (e *stubEditor) Undo()            { e.undone++ }
@@ -57,10 +57,10 @@ func (e *stubEditor) SetReadPicture(fn func(string) *nativeeditor.Picture) {
 		e.reader = func(path string) (string, error) { _ = fn(path); return "", nil }
 	}
 }
-func (e *stubEditor) Text() string                                { return e.text }
-func (e *stubEditor) Selection() (int, int)                       { return 0, 0 }
-func (e *stubEditor) SetSelection(int, int)                       {}
-func (e *stubEditor) HandleInput(*ui.Context, ui.InputEvent) bool { return false }
+func (e *stubEditor) Text() string                   { return e.text }
+func (e *stubEditor) Selection() (int, int)          { return 0, 0 }
+func (e *stubEditor) SetSelection(int, int)          {}
+func (e *stubEditor) HandleInput(ui.InputEvent) bool { return false }
 
 func useStubEditors(t *testing.T) {
 	t.Helper()
@@ -337,7 +337,8 @@ func TestNativeViewShowsFindAndSettings(t *testing.T) {
 		t.Fatal("正式视图不应自带验证步骤")
 	}
 	called := false
-	app.verifyStep = func(*ui.Context) { called = true }
+	app.verifyStep = func() { called = true }
+	app.notify()
 	view.Frame()
 	if !called {
 		t.Fatal("验证步骤应在帧末执行")

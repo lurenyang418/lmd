@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/documents"
 )
@@ -85,51 +86,130 @@ func installNativeCloseHandler(win *mygo.Window, app *nativeApp) func() {
 	}
 }
 
-// View 绘制原生主界面。每次调用都在主线程，编辑器始终排版，不经网页。
-func (a *nativeApp) View(c *ui.Context) {
-	a.applyTheme(c)
-	now := c.Now()
-	edited := a.scheduleAutoSave(now)
-	if a.recoveryAt.IsZero() || now.Sub(a.recoveryAt) >= recoveryWriteInterval {
-		a.recoveryAt = now
-		a.persistRecovery()
-	}
-	a.watchExternal(now)
-	a.handleShortcuts(c)
-	bar := c.TitleBar()
-	if a.settingsOn {
-		a.viewSettings(c)
-	} else {
-		width, _ := c.Size()
-		ui.Row(c).Fill().MinWidth(0).Children(func() {
-			if a.sidebar >= 80 && width >= 600 {
-				// 侧栏四周各留 8 的外边距，用内边距实现以免高度溢出窗口；右侧外边距由拖动手柄占据。
-				ui.Box(c).Width(sidebarWidth(a.settings.SidebarWidth, width)-sidebarHandleWidth).Shrink(0).FillHeight().Padding(8, 8-sidebarHandleWidth, 8, 8).Children(func() { a.viewSidebar(c) })
-				a.viewSidebarHandle(c, width)
+// View 挂载原生主界面。在 MyGo 1.0 保留模式下只执行一次，状态变化通过信号局部刷新。
+func (a *nativeApp) View() {
+	c := ui.Current()
+	a.ensureSignals()
+	a.mu.Lock()
+	a.uiCtx = c
+	a.mu.Unlock()
+
+	var cancelTimer func()
+	var scheduleTick func(time.Duration)
+	scheduleTick = func(delay time.Duration) {
+		if delay <= 0 {
+			delay = activeFrameInterval
+		}
+		cancelTimer = c.After(delay, func() {
+			if a.closed.Load() {
+				return
 			}
-			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				a.viewTitleBar(c, bar)
-				ui.Box(c).Grow(1).FillWidth().MinHeight(0).Children(func() { a.viewEditor(c) })
-			})
+			now := c.Now()
+			edited := a.scheduleAutoSave(now)
+			if a.recoveryAt.IsZero() || now.Sub(a.recoveryAt) >= recoveryWriteInterval {
+				a.recoveryAt = now
+				a.persistRecovery()
+			}
+			a.watchExternal(now)
+			if edited || a.notice != "" {
+				a.notify()
+			}
+			scheduleTick(a.nextFrameDelay(now, edited))
 		})
 	}
-	if a.notice != "" {
-		c.Toast(a.notice)
-		a.notice = ""
+	scheduleTick(activeFrameInterval)
+	ui.OnCleanup(func() {
+		if cancelTimer != nil {
+			cancelTimer()
+		}
+		a.mu.Lock()
+		if a.uiCtx == c {
+			a.uiCtx = nil
+		}
+		a.mu.Unlock()
+	})
+
+	// 同步主题与缩放字号，响应设置与系统深浅色切换。
+	ui.Watch(a.themeKeySig.Get, func(nativeThemeKey, nativeThemeKey) {
+		a.applyTheme(c)
+	})
+	ui.Effect(func() {
+		a.effectiveDark = c.Theme().Dark
+	})
+
+	// 消费提示消息，下一帧弹出原生 Toast，避免在当前同步命令返回前清空 a.notice。
+	ui.Watch(func() uint64 { return a.uiRev.Get() }, func(uint64, uint64) {
+		if a.notice != "" {
+			c.Post(func() {
+				if a.notice != "" {
+					msg := a.notice
+					a.notice = ""
+					c.Toast(msg)
+				}
+			})
+		}
+		if a.verifyStep != nil {
+			a.verifyStep()
+		}
+	})
+
+	// 弹窗被 Escape 或遮罩关闭时，把信号写回字段并刷新状态。
+	watchDialogOpen := func(sig *ui.Signal[bool], field *bool, onClose func()) {
+		ui.Watch(sig.Get, func(open, prev bool) {
+			if *field != open {
+				*field = open
+				if !open && onClose != nil {
+					onClose()
+				}
+				a.notify()
+			}
+		})
 	}
-	a.viewPrompt(c)
-	a.viewRawEditor(c)
-	a.viewExportDialog(c)
-	a.viewCustomThemeDialog(c)
-	a.viewShortcutHelpDialog(c)
-	a.viewCommandPalette(c)
-	a.viewUpdateDialog(c)
-	// 编辑器输入在本帧内处理完毕；有活跃编辑或待自动保存时保持 250ms 响应，空闲时按外部文件检查周期唤醒。
-	c.After(a.nextFrameDelay(now, edited))
-	// 验证只在真实帧构建完成后插入操作，不走网页。
-	if a.verifyStep != nil {
-		a.verifyStep(c)
-	}
+	watchDialogOpen(a.promptOpenSig, &a.promptOpen, nil)
+	watchDialogOpen(a.rawOpenSig, &a.rawOpen, nil)
+	watchDialogOpen(a.exportOpenSig, &a.exportOpen, nil)
+	watchDialogOpen(a.customThemeOpenSig, &a.customThemeOpen, nil)
+	watchDialogOpen(a.shortcutOpenSig, &a.shortcutOpen, func() { a.shortcutRecording = false })
+	watchDialogOpen(a.shortcutHelpOpenSig, &a.shortcutHelpOpen, nil)
+	watchDialogOpen(a.paletteOpenSig, &a.paletteOpen, nil)
+	watchDialogOpen(a.updateOpenSig, &a.updateOpen, func() { a.dismissUpdate() })
+
+	a.registerShortcuts()
+
+	ui.Show(a.settingsOnSig, func() {
+		a.viewSettings()
+	}, func() {
+		winSize := c.Size()
+		showSidebar := ui.NewMemo(func() bool {
+			return a.sidebarSig.Get() >= 80 && winSize.Get().Width >= 600
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+			ui.Show(showSidebar, func() {
+				// 侧栏四周各留 8 的外边距，用内边距实现以免高度溢出窗口；右侧外边距由拖动手柄占据。
+				ui.Box().Style(
+					s.Width(func() s.Length {
+						return s.Px(sidebarWidth(a.sidebarWidthSig.Get(), winSize.Get().Width) - sidebarHandleWidth)
+					}),
+					s.NoShrink(true),
+					s.Height(s.Fill),
+					s.Padding(8, 8-sidebarHandleWidth, 8, 8),
+				).Children(func() { a.viewSidebar() })
+				a.viewSidebarHandle()
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+				a.viewTitleBar()
+				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() { a.viewEditor() })
+			})
+		})
+	})
+
+	a.viewPrompt()
+	a.viewRawEditor()
+	a.viewExportDialog()
+	a.viewCustomThemeDialog()
+	a.viewShortcutHelpDialog()
+	a.viewCommandPalette()
+	a.viewUpdateDialog()
 }
 
 const (
@@ -196,27 +276,27 @@ func buildNativeTheme(dark bool) *ui.Theme {
 	}
 	// 叶笺的纸色，不沿用控件库的纯白默认。
 	if !dark {
-		base.Background = ui.Hex(nativeLightPaper)
-		base.Surface = ui.Hex("#f1eee6")
-		base.Text = ui.Hex("#47423c")
-		base.TextMuted = ui.Hex("#797168")
-		base.Border = ui.Hex("#e8e1d7")
-		base.Accent = ui.Hex("#bd7858")
+		base.Background = s.Hex(nativeLightPaper)
+		base.Surface = s.Hex("#f1eee6")
+		base.Text = s.Hex("#47423c")
+		base.TextMuted = s.Hex("#797168")
+		base.Border = s.Hex("#e8e1d7")
+		base.Accent = s.Hex("#bd7858")
 	} else {
 		// 深色与浅色同一暖色相，只降低明度，不混入蓝灰。
-		base.Background = ui.Hex(nativeDarkPaper)
-		base.Surface = ui.Hex("#2e2b28")
-		base.Text = ui.Hex("#d6d1ca")
-		base.TextMuted = ui.Hex("#a29a90")
-		base.Border = ui.Hex("#3b3834")
-		base.Accent = ui.Hex("#d49a7b")
+		base.Background = s.Hex(nativeDarkPaper)
+		base.Surface = s.Hex("#2e2b28")
+		base.Text = s.Hex("#d6d1ca")
+		base.TextMuted = s.Hex("#a29a90")
+		base.Border = s.Hex("#3b3834")
+		base.Accent = s.Hex("#d49a7b")
 	}
 	base.SurfaceHover = base.Surface.Mix(base.Text, .06)
 	base.SurfacePressed = base.Surface.Mix(base.Text, .12)
-	base.AccentHover = base.Accent.Mix(ui.RGB(255, 255, 255), .08)
-	base.AccentPressed = base.Accent.Mix(ui.RGB(255, 255, 255), .16)
+	base.AccentHover = base.Accent.Mix(s.RGB(255, 255, 255), .08)
+	base.AccentPressed = base.Accent.Mix(s.RGB(255, 255, 255), .16)
 	// 暖色按钮上使用深墨色，避免深色主题中白字与浅强调色对比不足。
-	base.AccentText = ui.Hex(nativeDarkPaper)
+	base.AccentText = s.Hex(nativeDarkPaper)
 	base.Selection = base.Accent.Alpha(.25)
 	base.Focus = base.Accent.Alpha(.55)
 	// 滚动条用细而淡的墨色，悬停在滚动区上才出现。
@@ -235,97 +315,123 @@ func nativeTheme(dark bool) *ui.Theme {
 	return nativeLightTheme
 }
 
-func (a *nativeApp) applyTheme(c *ui.Context) {
-	dark := c.Theme().Dark
-	switch a.settings.Theme {
+func nativeThemeSource(theme string) mygo.ThemeSource {
+	switch theme {
 	case "light":
-		dark = false
+		return mygo.ThemeLight
 	case "dark":
-		dark = true
+		return mygo.ThemeDark
+	default:
+		return mygo.ThemeSystem
 	}
+}
+
+// syncWindowTheme 把应用主题同步给原生窗口外观和隐藏标题栏的窗口按钮（Windows）。
+func (a *nativeApp) syncWindowTheme(source mygo.ThemeSource) {
+	win := a.window()
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	if mygo.Theme.Source() != source {
+		mygo.Theme.SetSource(source)
+	}
+	win.SetWindowButtonsTheme(source)
+}
+
+func (a *nativeApp) applyTheme(c *ui.Context) {
 	// 界面文字随字号设置等比缩放：默认字号下取基准字号。
 	fontSize := uiThemeFontSize * a.settings.FontSize / uiBaseFontSize
-	if a.cachedTheme == nil || a.cachedThemeDark != dark || a.cachedThemeFontSize != fontSize {
-		// 按主题与字号缓存实例级副本，避免每帧分配且不污染包级模板。
-		theme := *nativeTheme(dark)
-		theme.FontSize = fontSize
-		a.cachedTheme = &theme
-		a.cachedThemeDark = dark
+	light := *nativeTheme(false)
+	light.FontSize = fontSize
+	dark := *nativeTheme(true)
+	dark.FontSize = fontSize
+	a.syncWindowTheme(nativeThemeSource(a.settings.Theme))
+	switch a.settings.Theme {
+	case "light":
+		a.cachedTheme = &light
+		a.cachedThemeDark = false
+		a.cachedThemeFontSize = fontSize
+		c.SetTheme(a.cachedTheme)
+		a.effectiveDark = false
+	case "dark":
+		a.cachedTheme = &dark
+		a.cachedThemeDark = true
+		a.cachedThemeFontSize = fontSize
+		c.SetTheme(a.cachedTheme)
+		a.effectiveDark = true
+	default:
+		c.SetThemes(&light, &dark)
+		a.effectiveDark = c.Theme().Dark
+		if a.effectiveDark {
+			a.cachedTheme = &dark
+		} else {
+			a.cachedTheme = &light
+		}
+		a.cachedThemeDark = a.effectiveDark
 		a.cachedThemeFontSize = fontSize
 	}
-	c.SetTheme(a.cachedTheme)
-	a.effectiveDark = dark
 }
 
-func (a *nativeApp) handleShortcuts(c *ui.Context) {
-	parsed := parsedShortcuts(a.settings.Shortcuts)
-	// 命令面板打开时，只允许再次按命令面板快捷键关闭，屏蔽其余主窗口快捷键。
-	if a.paletteOpen {
+func (a *nativeApp) registerShortcuts() {
+	ui.DynamicOn(a.shortcutsSig.Get, func(sc nativeShortcuts) {
+		parsed := parsedShortcuts(sc)
 		for i, item := range shortcutActions {
-			if item.id != "commandPalette" {
+			p := parsed[i]
+			if !p.ok {
 				continue
 			}
-			if p := parsed[i]; p.ok && c.Shortcut(p.mods, p.key) {
-				a.command("command-palette")
-			}
-			break
+			action := item
+			ui.Shortcut(p.mods, p.key, func() {
+				// 任意模态对话框打开时屏蔽主窗口快捷键，避免输入期间误触发文档或格式操作。
+				if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen {
+					return
+				}
+				if a.paletteOpen {
+					if action.id == "commandPalette" {
+						a.command("command-palette")
+					}
+					return
+				}
+				if a.shortcutHelpOpen {
+					if action.id == "shortcutHelp" {
+						a.command("shortcut-help")
+					}
+					return
+				}
+				// 设置页里只响应打开/关闭设置，避免误触发新建、保存等文档操作。
+				if a.settingsOn {
+					if action.id == "settings" {
+						a.command("settings")
+					}
+					return
+				}
+				if sourceMode(a.active()) && action.scope == scopeRichText {
+					return
+				}
+				a.command(action.command)
+			})
 		}
-		return
-	}
-	// 快捷键速查弹窗打开时，只允许再次按速查快捷键关闭，屏蔽其余主窗口快捷键。
-	if a.shortcutHelpOpen {
-		for i, item := range shortcutActions {
-			if item.id != "shortcutHelp" {
-				continue
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() {
+			if a.anyModalOpen() || a.settingsOn || sourceMode(a.active()) {
+				return
 			}
-			if p := parsed[i]; p.ok && c.Shortcut(p.mods, p.key) {
-				a.command("shortcut-help")
+			a.command("redo")
+		})
+		ui.Shortcut(ui.Cmd, ui.KeyZ, func() {
+			if a.anyModalOpen() || a.settingsOn || sourceMode(a.active()) {
+				return
 			}
-			break
-		}
-		return
-	}
-	// 任意模态对话框打开时屏蔽主窗口快捷键，避免输入期间误触发文档或格式操作。
-	if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen {
-		return
-	}
-	// 设置页里只响应打开/关闭设置，避免误触发新建、保存等文档操作。
-	if a.settingsOn {
-		for i, item := range shortcutActions {
-			if item.id != "settings" {
-				continue
-			}
-			if p := parsed[i]; p.ok && c.Shortcut(p.mods, p.key) {
-				a.command("settings")
-			}
-			break
-		}
-		return
-	}
-	source := sourceMode(a.active())
-	for i, item := range shortcutActions {
-		// 源码模式下屏蔽全部富文本格式化快捷键，交给等宽文本域直接编辑。
-		if source && item.scope == scopeRichText {
-			continue
-		}
-		if p := parsed[i]; p.ok && c.Shortcut(p.mods, p.key) {
-			a.command(item.command)
-			return
-		}
-	}
-	if source {
-		return // 撤销与重做同样留给文本域
-	}
-	switch {
-	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ):
-		a.command("redo")
-	case c.Shortcut(ui.Cmd, ui.KeyZ):
-		a.command("undo")
-	}
+			a.command("undo")
+		})
+	})
 }
 
-func (a *nativeApp) viewPrompt(c *ui.Context) {
-	ui.Modal(c, &a.promptOpen, func() {
+func (a *nativeApp) anyModalOpen() bool {
+	return a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.shortcutHelpOpen || a.paletteOpen
+}
+
+func (a *nativeApp) viewPrompt() {
+	ui.Dialog(a.promptOpenSig, func(panel ui.Element) {
 		title, hint := a.promptTitle, a.promptHint
 		if a.promptKind == "link" {
 			title, hint = "插入链接", "文字与地址用空格分开；只填地址时两者相同。"
@@ -333,22 +439,34 @@ func (a *nativeApp) viewPrompt(c *ui.Context) {
 		if title == "" {
 			title = "插入"
 		}
-		ui.Text(c, title).Bold().FontSize(scaled(c, 18))
-		if hint != "" {
-			ui.Text(c, hint).FontSize(scaled(c, 12)).TextColor(c.Theme().TextMuted)
+		confirm := func() {
+			if !a.promptOpen {
+				return
+			}
+			a.promptText = a.promptTextSig.Peek()
+			if a.promptOK != nil {
+				a.promptOK(a.promptText)
+			}
+			a.promptOpen = false
+			a.syncEditor(a.active())
+			a.notify()
 		}
-		ui.TextInput(c, &a.promptText).FillWidth().MinWidth(320).AutoFocus()
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.PrimaryButton(c, "确定").Cursor(ui.CursorPointer).Clicked() || c.Shortcut(0, ui.KeyEnter) {
-				if a.promptOK != nil {
-					a.promptOK(a.promptText)
-				}
+		panel.OverlayShortcut(0, ui.KeyEnter, confirm)
+		ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(scaled(18)))
+		if hint != "" {
+			ui.Text(hint).Style(s.FontSize(scaled(12)), s.TextColor(s.Palette.TextMuted))
+		}
+		ui.TextInput(a.promptTextSig).
+			OnChange(func() { a.promptText = a.promptTextSig.Peek() }).
+			OnSubmit(confirm).
+			Style(s.Width(s.Fill), s.MinWidth(320)).
+			AutoFocus()
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.PrimaryButton("确定").Style(s.Cursor(s.CursorPointer)).OnClick(confirm)
+			ui.Button("取消").Style(s.BorderWidth(0), s.BorderColor(s.Transparent), s.Cursor(s.CursorPointer)).OnClick(func() {
 				a.promptOpen = false
-				a.syncEditor(a.active())
-			}
-			if ui.Button(c, "取消").Border(0, ui.Transparent).Cursor(ui.CursorPointer).Clicked() {
-				a.promptOpen = false
-			}
+				a.notify()
+			})
 		})
 	})
 }
@@ -387,6 +505,7 @@ func (a *nativeApp) finishClose(ids []string) {
 	a.persistRecovery()
 	a.persistSession()
 	a.refreshTitle()
+	a.notify()
 }
 
 func (a *nativeApp) confirmClose(dirty []documents.Document, discard func()) {

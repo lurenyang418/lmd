@@ -239,6 +239,7 @@ func TestP1ShortcutHelpModalSearchAndExportKeys(t *testing.T) {
 	}
 	// 速查弹窗内搜索过滤。
 	app.shortcutHelpQuery = "PDF"
+	app.notify()
 	view.Frame()
 	if !view.HasText("导出 PDF") || view.HasText("一级标题") {
 		t.Fatalf("速查弹窗搜索未过滤：%v", view.Texts())
@@ -253,6 +254,7 @@ func TestP1ShortcutHelpModalSearchAndExportKeys(t *testing.T) {
 	}
 	// 设置页快捷键搜索过滤。
 	app.shortcutQuery = "代码块"
+	app.notify()
 	view.Frame()
 	if !view.HasText("插入代码块") || view.HasText("新建文档") {
 		t.Fatalf("设置页快捷键搜索未生效：%v", view.Texts())
@@ -267,6 +269,7 @@ func TestP1ShortcutHelpModalSearchAndExportKeys(t *testing.T) {
 		t.Fatalf("Mod-Alt-e 未打开导出 HTML 弹窗：open=%v format=%q", app.exportOpen, app.exportFormat)
 	}
 	app.exportOpen = false
+	app.notify()
 	view.Frame()
 	view.Key(ui.Cmd|ui.Alt, ui.KeyP)
 	view.Frame()
@@ -296,6 +299,7 @@ func TestTopRightExportButtonMenu(t *testing.T) {
 		t.Fatalf("右上角导出按钮未打开导出 HTML 弹窗：open=%v format=%q", app.exportOpen, app.exportFormat)
 	}
 	app.exportOpen = false
+	app.notify()
 	view.Frame()
 
 	if err := view.Click("导出文档"); err != nil {

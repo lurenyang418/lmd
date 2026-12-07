@@ -133,24 +133,26 @@ func (e *Editor) cellSpan(block, index int) (start, end, row, col int) {
 }
 
 // contextMenu 是正文的右键菜单：剪贴板命令，以及表格里的行列操作。
-func (e *Editor) contextMenu(services ui.Services, m *ui.Menu) {
+func (e *Editor) contextMenu(c *ui.Context, m *ui.Menu) {
 	sel := e.selection()
 	empty := sel.Start == sel.End
 	if e.readOnly {
-		if m.Item("复制").Disabled(empty).Chosen() {
-			e.copy(services, false)
-		}
+		m.Item("复制").Disabled(empty).OnClick(func() {
+			e.copy(c, false)
+		})
 		return
 	}
-	if m.Item("剪切").Disabled(empty).Chosen() {
-		e.copy(services, true)
-	}
-	if m.Item("复制").Disabled(empty).Chosen() {
-		e.copy(services, false)
-	}
-	if m.Item("粘贴").Chosen() {
-		e.paste(services)
-	}
+	m.Item("剪切").Disabled(empty).OnClick(func() {
+		e.copy(c, true)
+		e.touch()
+	})
+	m.Item("复制").Disabled(empty).OnClick(func() {
+		e.copy(c, false)
+	})
+	m.Item("粘贴").OnClick(func() {
+		e.paste(c)
+		e.touch()
+	})
 	block, row, col, ok := e.doc.TableCell(e.focus)
 	if !ok {
 		return
@@ -163,42 +165,44 @@ func (e *Editor) contextMenu(services ui.Services, m *ui.Menu) {
 			e.anchor, e.focus = next.Start, next.End
 			e.hasGoalX = false
 			e.dirty, e.reveal = true, true
+			e.touch()
 		}
 	}
 	m.Separator()
-	if m.Item("在上方插入行").Disabled(header).Chosen() {
+	m.Item("在上方插入行").Disabled(header).OnClick(func() {
 		apply(e.doc.TableInsertRow(block, row, sel))
-	}
-	if m.Item("在下方插入行").Chosen() {
+	})
+	m.Item("在下方插入行").OnClick(func() {
 		apply(e.doc.TableInsertRow(block, row+1, sel))
-	}
-	if m.Item("在左侧插入列").Chosen() {
+	})
+	m.Item("在左侧插入列").OnClick(func() {
 		apply(e.doc.TableInsertColumn(block, col, sel))
-	}
-	if m.Item("在右侧插入列").Chosen() {
+	})
+	m.Item("在右侧插入列").OnClick(func() {
 		apply(e.doc.TableInsertColumn(block, col+1, sel))
-	}
+	})
 	m.Separator()
 	m.Submenu("对齐", func(m *ui.Menu) {
 		for _, item := range []struct {
 			label string
 			align richtext.Align
 		}{{"左对齐", richtext.AlignLeft}, {"居中", richtext.AlignCenter}, {"右对齐", richtext.AlignRight}, {"默认", richtext.AlignNone}} {
-			if m.Item(item.label).Chosen() {
-				apply(e.doc.TableSetAlign(block, col, item.align, sel))
-			}
+			align := item.align
+			m.Item(item.label).OnClick(func() {
+				apply(e.doc.TableSetAlign(block, col, align, sel))
+			})
 		}
 	})
 	m.Separator()
-	if m.Item("删除行").Disabled(header).Chosen() {
+	m.Item("删除行").Disabled(header).OnClick(func() {
 		apply(e.doc.TableDeleteRow(block, row, sel))
-	}
-	if m.Item("删除列").Disabled(table == nil || len(table.Aligns) <= 1).Chosen() {
+	})
+	m.Item("删除列").Disabled(table == nil || len(table.Aligns) <= 1).OnClick(func() {
 		apply(e.doc.TableDeleteColumn(block, col, sel))
-	}
-	if m.Item("删除表格").Chosen() {
+	})
+	m.Item("删除表格").OnClick(func() {
 		apply(e.doc.DeleteBlock(block, sel))
-	}
+	})
 }
 
 // SetEditRaw 设置双击原文占位块（公式、图表、HTML 等）时的回调，由宿主弹出源码编辑框。
@@ -235,6 +239,7 @@ func (e *Editor) ReplaceRaw(index int, markdown string) bool {
 			e.anchor, e.focus = sel.Start, sel.End
 			e.hasGoalX = false
 			e.dirty, e.reveal = true, true
+			e.touch()
 		}
 		return ok
 	}
@@ -245,5 +250,6 @@ func (e *Editor) ReplaceRaw(index int, markdown string) bool {
 	e.anchor, e.focus = at, at
 	e.hasGoalX = false
 	e.dirty, e.reveal = true, true
+	e.touch()
 	return true
 }

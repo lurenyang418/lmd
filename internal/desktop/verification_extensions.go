@@ -195,7 +195,7 @@ func verifyNewSyntax(win *mygo.Window, app *nativeApp, out map[string]any) error
 		from := len([]rune(text[:at])) + len([]rune("列表子段落"))
 		before := ed.Markdown()
 		ed.SetSelection(from, from)
-		ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "增补"})
+		ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "增补"})
 		if ed.Markdown() == before || !strings.Contains(ed.Markdown(), "列表子段落增补") {
 			out["syntaxNestedEdit"] = false
 			check = fmt.Errorf("列表项子段落输入没有写入文档")
@@ -293,7 +293,7 @@ func verifyReadingMode(app *nativeApp, out map[string]any) error {
 			check = fmt.Errorf("阅读模式没有进入")
 			return
 		}
-		ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "不应写入"})
+		ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "不应写入"})
 		ed.Format("bold")
 		app.command("bold")
 		if ed.Markdown() != before {
@@ -319,7 +319,7 @@ func verifyReadingMode(app *nativeApp, out map[string]any) error {
 			check = fmt.Errorf("阅读模式没有退出")
 			return
 		}
-		ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "恢复"})
+		ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "恢复"})
 		if ed.Markdown() == before || !strings.Contains(ed.Text(), "恢复") {
 			out["readingMode"] = false
 			check = fmt.Errorf("退出阅读模式后没有恢复可编辑")

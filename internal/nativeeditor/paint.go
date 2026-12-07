@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/richtext"
 )
@@ -18,7 +19,7 @@ func (e *Editor) paint(p *ui.Painter, r ui.Rect, theme *ui.Theme, now time.Time)
 	// 视口外的元素跳过绘制，上下各留半屏余量容纳本帧与滚动偏移的差；viewH <= 0 时不做裁剪。
 	clip := e.viewH > 0
 	margin := e.viewH * 0.5
-	top, bottom := e.scroll.Y-margin, e.scroll.Y+e.viewH+margin
+	top, bottom := e.scrollY-margin, e.scrollY+e.viewH+margin
 	for _, f := range e.lay.frames {
 		if clip && (f.y+f.h < top || f.y > bottom) {
 			continue
@@ -123,7 +124,7 @@ func (e *Editor) paintFrame(p *ui.Painter, r ui.Rect, f frame, theme *ui.Theme) 
 }
 
 // QuoteRule 是引用竖线的颜色：用弱墨色而不是强调色，强调色只留给链接、选中与勾选。
-func QuoteRule(theme *ui.Theme) ui.Color { return theme.TextMuted.Alpha(.35) }
+func QuoteRule(theme *ui.Theme) s.Color { return theme.TextMuted.Alpha(.35) }
 
 // paintQuoteBar 画引用竖线，竖线的外侧沿容器的圆角弧线收拢，与引用块的底色轮廓保持一致，
 // 不会在四角露出直角。弧线按 containerRadius 取圆心，高度不足时圆角随之缩小。
@@ -155,20 +156,20 @@ func paintQuoteBar(p *ui.Painter, x, y, h float32, theme *ui.Theme) {
 }
 
 // CodeBackground 与导出共用代码块底色；深色下比纸面稍暗。
-func CodeBackground(theme *ui.Theme) ui.Color {
+func CodeBackground(theme *ui.Theme) s.Color {
 	if theme.Dark {
-		return theme.Background.Mix(ui.RGB(0, 0, 0), .14)
+		return theme.Background.Mix(s.RGB(0, 0, 0), .14)
 	}
 	return theme.Surface
 }
 
 // CalloutBackground 与导出共用提示块的轻微暖色填充。
-func CalloutBackground(theme *ui.Theme) ui.Color {
+func CalloutBackground(theme *ui.Theme) s.Color {
 	return theme.Accent.Alpha(.04).Over(theme.Surface)
 }
 
 // paintDisclosure 画折叠块标题前的三角。open 时朝下，收起时朝右。
-func paintDisclosure(p *ui.Painter, x, y float32, open bool, c ui.Color) {
+func paintDisclosure(p *ui.Painter, x, y float32, open bool, c s.Color) {
 	path := new(ui.Path)
 	if open {
 		path.MoveTo(x-4, y-2).LineTo(x+4, y-2).LineTo(x, y+3)
@@ -189,7 +190,7 @@ func taskCheckRect(x, baseline, fontSize float32) ui.Rect {
 // paintCheck 画任务复选框。
 func paintCheck(p *ui.Painter, check ui.Rect, checked bool, theme *ui.Theme) {
 	if !checked {
-		p.Stroke(check, theme.TextMuted.Alpha(.8), 4, 1.5)
+		p.Border(check, theme.TextMuted.Alpha(.8), 1.5, 4)
 		return
 	}
 	p.Fill(check, theme.Accent, 4)
@@ -253,7 +254,7 @@ func (e *Editor) paintBlock(p *ui.Painter, r ui.Rect, b blockBox, top, bottom fl
 }
 
 // paintBulb 在 16×16 的范围内画灯泡轮廓，坐标取自 24 单位的图标网格。
-func paintBulb(p *ui.Painter, x, y float32, c ui.Color) {
+func paintBulb(p *ui.Painter, x, y float32, c s.Color) {
 	const k = float32(16) / 24
 	at := func(px, py float32) (float32, float32) { return x + px*k, y + py*k }
 	cube := func(path *ui.Path, pts ...float32) {
@@ -323,7 +324,7 @@ func (e *Editor) paintLine(p *ui.Painter, r ui.Rect, b blockBox, ln line, theme 
 		start := span.glyphs[0].X
 		end := span.endX
 		if span.highlight {
-			p.Fill(ui.Rect{X: baseX + start, Y: r.Y + ln.y + 2, W: end - start, H: ln.height - 4}, ui.RGBA(233, 185, 73, .35), 2)
+			p.Fill(ui.Rect{X: baseX + start, Y: r.Y + ln.y + 2, W: end - start, H: ln.height - 4}, s.RGBA(233, 185, 73, .35), 2)
 		}
 		if span.kbd {
 			cap := ui.Rect{X: baseX + start - 3, Y: r.Y + ln.y + 2, W: end - start + 6, H: ln.height - 4}

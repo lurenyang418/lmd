@@ -3,7 +3,7 @@ package desktop
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // sourceKind 是源码着色的一类语法。0 表示普通正文。
@@ -418,7 +418,7 @@ func sourceReplace(text, query, replacement string, all bool) (int, string) {
 
 // sourceColors 是源码语法色，沿用书写界面的暖纸与赭石，不另用一套高饱和色。
 type sourceColors struct {
-	heading, mark, link, code, math ui.Color
+	heading, mark, link, code, math s.Color
 }
 
 func sourcePalette(dark bool) sourceColors {

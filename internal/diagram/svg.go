@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 )
 
 // SVG 把排好的图写成自包含的 SVG：只有矩形、路径与文字，不含脚本、样式表或外部资源，
@@ -73,7 +73,7 @@ func escape(s string) string {
 	return html.EscapeString(clean)
 }
 
-func (sc *svgCanvas) paint(name string, c ui.Color) {
+func (sc *svgCanvas) paint(name string, c mygostyle.Color) {
 	b := &sc.b
 	if c.A == 0 {
 		b.WriteString(` ` + name + `="none"`)
@@ -91,7 +91,7 @@ func (sc *svgCanvas) paint(name string, c ui.Color) {
 	}
 }
 
-func (sc *svgCanvas) strokeAttrs(stroke ui.Color, width float32, dashed bool) {
+func (sc *svgCanvas) strokeAttrs(stroke mygostyle.Color, width float32, dashed bool) {
 	if stroke.A == 0 || width <= 0 {
 		return
 	}
@@ -107,7 +107,7 @@ func (sc *svgCanvas) group(tooltip string) func() {
 	return func() { sc.b.WriteString(`</g>`) }
 }
 
-func (sc *svgCanvas) rect(x, y, w, h, radius float32, fill, stroke ui.Color, width float32, dashed bool) {
+func (sc *svgCanvas) rect(x, y, w, h, radius float32, fill, stroke mygostyle.Color, width float32, dashed bool) {
 	if w <= 0 || h <= 0 || (fill.A == 0 && (stroke.A == 0 || width <= 0)) {
 		return
 	}
@@ -121,7 +121,7 @@ func (sc *svgCanvas) rect(x, y, w, h, radius float32, fill, stroke ui.Color, wid
 	b.WriteString(`/>`)
 }
 
-func (sc *svgCanvas) path(o outline, fill, stroke ui.Color, width float32, dashed bool) {
+func (sc *svgCanvas) path(o outline, fill, stroke mygostyle.Color, width float32, dashed bool) {
 	if len(o) == 0 || (fill.A == 0 && (stroke.A == 0 || width <= 0)) {
 		return
 	}
@@ -150,7 +150,7 @@ func (sc *svgCanvas) path(o outline, fill, stroke ui.Color, width float32, dashe
 	b.WriteString(`/>`)
 }
 
-func (sc *svgCanvas) text(s string, x, baseline float32, anchor int8, c ui.Color, bold bool) {
+func (sc *svgCanvas) text(s string, x, baseline float32, anchor int8, c mygostyle.Color, bold bool) {
 	b := &sc.b
 	b.WriteString(`<text x="` + num(x) + `" y="` + num(baseline) + `"`)
 	switch {

@@ -37,6 +37,7 @@ func (e *Editor) SetReadOnly(on bool) {
 	e.cancelCompose()
 	e.pending = 0
 	e.pressHot = hot{}
+	e.touch()
 }
 
 // ReadOnly 报告是否处于阅读模式。
@@ -59,17 +60,18 @@ func (e *Editor) hotAt(x, y float32) hot {
 	if bi, ok := e.taskAt(x, y); ok {
 		return hot{kind: hotTask, block: bi}
 	}
+	pt := ui.Point{X: x, Y: y}
 	for _, f := range e.lay.frames {
-		if f.details && (ui.Rect{X: f.x, Y: f.y, W: min(f.w, 280), H: 32}).Contains(x, y) {
+		if f.details && (ui.Rect{X: f.x, Y: f.y, W: min(f.w, 280), H: 32}).Contains(pt) {
 			return hot{kind: hotDetails, block: f.foldID}
 		}
 		if f.foot == "" {
 			continue
 		}
-		if f.backRect.W > 0 && f.backRect.Contains(x, y) {
+		if f.backRect.W > 0 && f.backRect.Contains(pt) {
 			return hot{kind: hotFootBack, value: f.foot}
 		}
-		if (ui.Rect{X: f.x - 2, Y: f.lineY, W: f.labelW + 4, H: f.lineH}).Contains(x, y) {
+		if (ui.Rect{X: f.x - 2, Y: f.lineY, W: f.labelW + 4, H: f.lineH}).Contains(pt) {
 			return hot{kind: hotFootBack, value: f.foot}
 		}
 	}
@@ -143,7 +145,7 @@ func (e *Editor) updatePointer(x, y float32, mods ui.Modifiers) bool {
 }
 
 // activate 执行单击动作：脚注往返跳转或打开链接。
-func (e *Editor) activate(services ui.Services, h hot) {
+func (e *Editor) activate(c *ui.Context, h hot) {
 	switch h.kind {
 	case hotDetails:
 		if e.collapsed == nil {
@@ -175,8 +177,8 @@ func (e *Editor) activate(services ui.Services, h hot) {
 		}
 		if e.openLink != nil {
 			e.openLink(h.value)
-		} else {
-			services.OpenURL(h.value)
+		} else if c != nil {
+			c.OpenURL(h.value)
 		}
 	}
 }
@@ -222,6 +224,7 @@ func (e *Editor) Replace(query, replacement string, all bool) int {
 			e.pending = 0
 			e.hasGoalX = false
 			e.dirty, e.reveal = true, true
+			e.touch()
 		}
 		return n
 	}
@@ -252,6 +255,7 @@ func (e *Editor) Replace(query, replacement string, all bool) int {
 	e.hasGoalX = false
 	e.dirty, e.reveal = true, true
 	e.Find(query)
+	e.touch()
 	return 1
 }
 

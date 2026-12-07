@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/richtext"
 )
@@ -28,7 +29,15 @@ type Editor struct {
 	compose        string
 	comCaret       int
 	dragging       bool
-	scroll         ui.ScrollState
+	scroll         *ui.ScrollState
+	scrollX        float32 // 供 Draw 无追踪读取的最近滚动偏移
+	scrollY        float32
+	rev            *ui.Signal[uint64]
+	cursor         *ui.Signal[style.CursorShape]
+	scrollBox      ui.Element
+	canvasBox      ui.Element
+	ctx            *ui.Context
+	lastTheme      *ui.Theme
 	reveal         bool
 	cache          *shapeCache
 	images         map[string]*Picture
@@ -71,7 +80,7 @@ type Editor struct {
 	hovered        bool
 	sourceMode     bool // 整篇是一块等宽纯文本，Markdown 原样返回
 	sourceSyntax   func(string) []SourceSpan
-	sourcePalette  [6]ui.Color
+	sourcePalette  [6]style.Color
 	sourceKey      sourceLayoutKey // 上一次源码排版的输入，未变时复用 sourceLay
 	sourceLay      layout
 	sourceLaid     bool
@@ -90,6 +99,9 @@ func New(markdown string) *Editor {
 		doc:         richtext.Parse(markdown),
 		collapsed:   map[int]bool{},
 		fontSize:    15,
+		scroll:      ui.NewScrollState(),
+		rev:         ui.NewSignal[uint64](0),
+		cursor:      ui.NewSignal(style.CursorText),
 		cache:       newShapeCache(),
 		images:      map[string]*Picture{},
 		fetched:     map[string]struct{}{},
@@ -99,6 +111,40 @@ func New(markdown string) *Editor {
 		client:      &http.Client{Timeout: 8 * time.Second},
 		wordMod:     wordModifier(),
 	}
+}
+
+func (e *Editor) touch() {
+	if e.rev != nil {
+		e.rev.Set(e.rev.Peek() + 1)
+	}
+}
+
+// Revision 返回编辑器的响应式版本号，供外层状态栏、大纲与浮动格式栏追踪内容和选区变化。
+func (e *Editor) Revision() uint64 {
+	if e.rev == nil {
+		return 0
+	}
+	return e.rev.Get()
+}
+
+func (e *Editor) syncCursor() {
+	if e.cursor == nil {
+		return
+	}
+	want := style.CursorText
+	if e.hand {
+		want = style.CursorPointer
+	}
+	if e.cursor.Peek() != want {
+		e.cursor.Set(want)
+	}
+}
+
+func (e *Editor) scrollPos() (float32, float32) {
+	if e.scroll == nil {
+		return 0, 0
+	}
+	return e.scroll.X(), e.scroll.Y()
 }
 
 // SetReadImage 设置 Markdown 图片路径的授权读取回调。
@@ -122,6 +168,7 @@ func (e *Editor) SetReadPicture(fn func(string) *Picture) {
 			delete(e.fetched, url)
 		}
 	}
+	e.touch()
 }
 
 // SetInvalidate 设置后台图片完成时的线程安全窗口刷新回调。
@@ -160,6 +207,7 @@ func (e *Editor) FontSize(size float32) {
 	e.fontSize = size
 	e.cache.reset()
 	clear(e.cache.faces)
+	e.touch()
 }
 
 // SetFontFamily 设置正文的系统字体回退列表，塑形、命中与组合输入共享此字体。
@@ -173,29 +221,38 @@ func (e *Editor) SetFontFamily(family string) {
 	e.cache.family = family
 	clear(e.cache.faces)
 	e.cache.reset()
+	e.touch()
 }
 
 // SetLineHeight 设置正文行高倍率。
 func (e *Editor) SetLineHeight(ratio float32) {
-	if ratio >= 1 && ratio <= 3 {
+	if ratio >= 1 && ratio <= 3 && e.cache.lineHeight != ratio {
 		e.cache.lineHeight = ratio
+		e.touch()
 	}
 }
 
 // SetReadingWidth 设置正文栏的最大宽度。
 func (e *Editor) SetReadingWidth(width float32) {
-	if width >= 320 && width <= 2000 {
+	if width >= 320 && width <= 2000 && e.cache.readingWidth != width {
 		e.cache.readingWidth = width
+		e.touch()
 	}
 }
 
 // SetFocusMode 开关专注模式：光标所在块之外的内容淡化显示。
-func (e *Editor) SetFocusMode(on bool) { e.focusMode = on }
+func (e *Editor) SetFocusMode(on bool) {
+	if e.focusMode != on {
+		e.focusMode = on
+		e.touch()
+	}
+}
 
 // SetTypewriter 开关打字机模式：移动光标或输入时，所在行保持在视口中部。
 func (e *Editor) SetTypewriter(on bool) {
 	if e.typewriter != on {
 		e.typewriter, e.reveal = on, on
+		e.touch()
 	}
 }
 
@@ -210,6 +267,7 @@ func (e *Editor) Undo() {
 		e.hasGoalX = false
 		e.dirty = true
 		e.reveal = true
+		e.touch()
 	}
 }
 
@@ -224,6 +282,7 @@ func (e *Editor) Redo() {
 		e.hasGoalX = false
 		e.dirty = true
 		e.reveal = true
+		e.touch()
 	}
 }
 
@@ -243,6 +302,7 @@ func (e *Editor) Format(name string) {
 		if e.anchor == e.focus {
 			e.pending = e.doc.MarksAt(e.focus)
 		}
+		e.touch()
 		return
 	}
 	if !e.insertBlock(name) && !e.formatBlock(name) {
@@ -253,6 +313,7 @@ func (e *Editor) Format(name string) {
 	}
 	e.hasGoalX = false
 	e.reveal = true
+	e.touch()
 }
 
 func (e *Editor) formatBlock(name string) bool {
@@ -325,6 +386,7 @@ func (e *Editor) InsertLink(label, url string) {
 	e.hasGoalX = false
 	e.dirty = true
 	e.reveal = true
+	e.touch()
 }
 
 // InsertImage 在光标处插入独立图片块。
@@ -338,6 +400,7 @@ func (e *Editor) InsertImage(alt, path string) {
 	e.dirty = true
 	e.reveal = true
 	e.wantImage(path)
+	e.touch()
 }
 
 // Find 选中下一处 query，找到返回 true。公式、脚注和原文占位里的匹配会被跳过。
@@ -352,6 +415,7 @@ func (e *Editor) Find(query string) bool {
 	e.anchor, e.focus = at, at+len([]rune(query))
 	e.hasGoalX = false
 	e.reveal = true
+	e.touch()
 	return true
 }
 
@@ -401,6 +465,7 @@ func (e *Editor) SetSelection(start, end int) {
 	e.anchor, e.focus = start, end
 	e.hasGoalX = false
 	e.reveal = true
+	e.touch()
 }
 
 func (e *Editor) selection() richtext.Selection {
@@ -410,23 +475,137 @@ func (e *Editor) selection() richtext.Selection {
 	return richtext.Selection{Start: e.focus, End: e.anchor}
 }
 
-// View 构建一帧。编辑器占满父容器并可滚动。
-func (e *Editor) View(c *ui.Context) {
+// View 挂载编辑器保留模式子树。编辑器占满父容器并可滚动。
+func (e *Editor) View() {
 	// 不铺底色：纸面由窗口提供，侧栏投影才能落到正文区。
-	box := ui.ScrollBoth(c).Fill().MinHeight(0).Focusable()
-	bounds := box.Bounds()
-	width, height := bounds.W, bounds.H
-	if width <= 0 || height <= 0 {
-		width, height = c.Size()
+	c := ui.Current()
+	e.wakeMu.Lock()
+	e.ctx = c
+	e.wakeMu.Unlock()
+	ui.OnCleanup(func() {
+		e.wakeMu.Lock()
+		if e.ctx == c {
+			e.ctx = nil
+		}
+		e.wakeMu.Unlock()
+		e.scrollBox = ui.Element{}
+		e.canvasBox = ui.Element{}
+	})
+
+	var scrollBox, canvasBox ui.Element
+	scrollBox = ui.ScrollView().
+		Style(
+			style.Overflow(style.ScrollBoth),
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.MinHeight(0),
+			style.Cursor(e.cursor),
+		).
+		Focusable().
+		TrackScroll(e.scroll).
+		TextClient(&editorTextClient{e: e, c: c}).
+		OnPointer(func(ev ui.PointerEvent) { e.onPointer(c, ev) }).
+		OnPointerMove(func(x, y float32) { e.onPointerMove(c, x, y) }).
+		OnKey(func(ev ui.KeyEvent) bool { return e.onKeyEvent(c, ev) }).
+		OnKeyUp(func(ev ui.KeyEvent) bool { return e.onKeyUpEvent(c, ev) }).
+		OnScroll(func(ev ui.ScrollEvent) bool { return e.onScrollEvent(c, ev) }).
+		ContextMenu(func(m *ui.Menu) { e.contextMenu(c, m) }).
+		Ref(&scrollBox)
+	if e.wantFocus {
+		scrollBox.AutoFocus()
+		e.wantFocus = false
 	}
-	resized := abs32(width-e.width) > .5 || abs32(height-e.viewH) > .5
-	if resized {
-		c.Invalidate()
+	e.scrollBox = scrollBox
+
+	boxSize := scrollBox.Size()
+	winSize := c.Size()
+	layDim := ui.NewMemo(func() ui.Size {
+		_ = e.rev.Get()
+		t := c.Theme()
+		sz := boxSize.Get()
+		if sz.Width <= 0 || sz.Height <= 0 {
+			sz = winSize.Get()
+		}
+		e.syncLayout(c, t, sz.Width, sz.Height)
+		return ui.Size{Width: max(e.width, e.lay.width), Height: e.lay.height}
+	})
+
+	scrollBox.Children(func() {
+		canvasBox = ui.Box().
+			Style(
+				style.Width(func() style.Length { return style.Px(layDim.Get().Width) }),
+				style.Height(func() style.Length { return style.Px(layDim.Get().Height) }),
+				style.MinHeight(func() style.Length { return style.Px(layDim.Get().Height) }),
+			).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				theme := e.lastTheme
+				if theme == nil {
+					theme = ui.LightTheme()
+				}
+				e.paint(p, r, theme, p.Now())
+			}).
+			Ref(&canvasBox)
+		e.canvasBox = canvasBox
+	})
+
+	type layoutTick struct {
+		rev         uint64
+		w, h        float32
+		layW, layH  float32
+		dark        bool
+		bg, text    style.Color
+		accent      style.Color
 	}
+	ui.Watch(func() layoutTick {
+		t := c.Theme()
+		sz := boxSize.Get()
+		if sz.Width <= 0 || sz.Height <= 0 {
+			sz = winSize.Get()
+		}
+		dim := layDim.Get()
+		return layoutTick{
+			rev:    e.rev.Get(),
+			w:      sz.Width,
+			h:      sz.Height,
+			layW:   dim.Width,
+			layH:   dim.Height,
+			dark:   t.Dark,
+			bg:     t.Background,
+			text:   t.Text,
+			accent: t.Accent,
+		}
+	}, func(v, prev layoutTick) {
+		e.bounds = scrollBox.Bounds()
+		if e.wantFocus && scrollBox.Valid() {
+			scrollBox.Focus()
+			e.wantFocus = false
+		}
+		resized := prev.w > 0 && (abs32(v.w-prev.w) > .5 || abs32(v.h-prev.h) > .5)
+		e.applyPostLayout(resized)
+		if e.hovered {
+			sx, sy := e.scrollPos()
+			e.updatePointer(e.hoverX+sx, e.hoverY+sy, e.hoverMods)
+			e.syncCursor()
+		}
+		if canvasBox.Valid() {
+			canvasBox.Repaint()
+		}
+	})
+
+	ui.Effect(func() {
+		e.scrollX = e.scroll.X()
+		e.scrollY = e.scroll.Y()
+		if canvasBox.Valid() {
+			canvasBox.Repaint()
+		}
+	})
+}
+
+func (e *Editor) syncLayout(c *ui.Context, theme *ui.Theme, width, height float32) {
 	e.width, e.viewH = width, height
-	e.bounds = bounds
+	e.lastTheme = theme
 	now := c.Now()
-	e.drainImages(c, now)
+	e.drainImages(now)
 	e.ensureImages(now)
 	e.cache.caret = -1
 	if e.anchor == e.focus && e.compose == "" && !e.readOnly {
@@ -434,21 +613,15 @@ func (e *Editor) View(c *ui.Context) {
 	}
 	e.cache.source = e.sourceMode
 	e.cache.collapsed = e.collapsed
-	e.cache.diagramStyle = DiagramStyle(c.Theme())
+	e.cache.diagramStyle = DiagramStyle(theme)
 	e.lay = e.reflow(width)
+	if e.reveal && e.expandToCaret() {
+		e.lay = e.reflow(width)
+	}
 	if e.typewriter {
 		// 文末留出余量，最后几行也能停在视口中部。
 		e.lay.height += height * .45
 	}
-	// 指针形状属于整个元素：按指针下的内容算出是否显示小手，每帧交给元素。
-	if e.hovered {
-		e.updatePointer(e.hoverX+e.scroll.X, e.hoverY+e.scroll.Y, e.hoverMods)
-	}
-	pointer := ui.CursorText
-	if e.hand {
-		pointer = ui.CursorPointer
-	}
-	box.Cursor(pointer)
 	// 组合输入只预排字形，Draw 不写排版缓存或文档；未处于组合输入时跳过空串塑形与测量。
 	if e.compose != "" {
 		size, code := e.fontSize, e.sourceMode
@@ -486,34 +659,19 @@ func (e *Editor) View(c *ui.Context) {
 		e.composeAdvance = 0
 		e.composeAscent = 0
 	}
+}
+
+func (e *Editor) applyPostLayout(resized bool) {
 	if e.reveal {
-		if e.expandToCaret() {
-			e.lay = e.reflow(width)
-		}
-		e.keepCaretVisible()
+		_, ny := e.keepCaretVisible()
 		e.reveal = false
-		e.revealed, e.revealY = true, e.scroll.Y
-	} else if resized && e.revealed && e.scroll.Y == e.revealY {
+		e.revealed, e.revealY = true, ny
+	} else if resized && e.revealed && abs32(e.scrollY-e.revealY) <= 1 {
 		// 上次定位用的是旧视口尺寸（新建编辑器的首帧还没有真实边界）。
 		// 用户没有自己滚动过时按新尺寸重算，不展开折叠块，也不打断手动滚动。
-		e.keepCaretVisible()
-		e.revealY = e.scroll.Y
+		_, ny := e.keepCaretVisible()
+		e.revealY = ny
 	}
-	if e.wantFocus {
-		box.Focus()
-		e.wantFocus = false
-	}
-	// 输入与菜单回调可在构建结束后执行，只捕获不受帧生命周期限制的窗口服务。
-	services := c.Services()
-	box.TrackScroll(&e.scroll).HandleInput(e.onInput(services)).ContextMenu(func(m *ui.Menu) { e.contextMenu(services, m) })
-	cr := e.caretRect()
-	box.TextCaret(ui.Rect{X: cr[0] - e.scroll.X, Y: cr[1] - e.scroll.Y, W: 1, H: cr[3]})
-	theme := c.Theme()
-	box.Children(func() {
-		ui.Box(c).Width(max(width, e.lay.width)).Height(e.lay.height).MinHeight(e.lay.height).Draw(func(p *ui.Painter, r ui.Rect) {
-			e.paint(p, r, theme, now)
-		})
-	})
 }
 
 // sourceLayoutKey 是源码排版的全部输入。源码整篇是一块等宽纯文本，
@@ -533,7 +691,7 @@ type wysiwygLayoutKey struct {
 	width, fontSize, lineHeight, readingCol float32
 	family                                  string
 	weight                                  int
-	diagramText, diagramFill, diagramLine   ui.Color
+	diagramText, diagramFill, diagramLine   style.Color
 	imageRev                                uint64
 	collapseRev                             uint64
 	mathCaret                               int
@@ -589,10 +747,12 @@ func abs32(v float32) float32 {
 	return v
 }
 
-// HandleInput 处理一次输入。剪贴板命令需要 c，没有时忽略复制粘贴。
-// 原生验收和 ui.Tester 都走这个入口。
-func (e *Editor) HandleInput(c *ui.Context, ev ui.InputEvent) bool {
-	return e.onInput(c.Services())(ev)
+// HandleInput 处理一次输入事件，供原生验收、源码封装与测试复用。
+func (e *Editor) HandleInput(ev ui.InputEvent) bool {
+	e.wakeMu.RLock()
+	c := e.ctx
+	e.wakeMu.RUnlock()
+	return e.handleInput(c, ev)
 }
 
 // Text 返回当前可见纯文本。
@@ -623,9 +783,15 @@ func (e *Editor) PointForOffset(offset int) (x, y, h float32) {
 	return b.x + ln.caretX(offset), ln.y, ln.height
 }
 
-// Focus 让正文在下一帧取回键盘焦点，供工具栏操作后继续输入。
+// Focus 让正文取回键盘焦点，供工具栏操作后继续输入。
 func (e *Editor) Focus() {
+	if e.scrollBox.Valid() {
+		e.scrollBox.Focus()
+		e.wantFocus = false
+		return
+	}
 	e.wantFocus = true
+	e.touch()
 }
 
 // SelectionAnchor 返回非空选区起点在编辑区视口内的位置，供浮动格式栏定位。
@@ -636,8 +802,9 @@ func (e *Editor) SelectionAnchor() (x, y, lineH, viewW float32, ok bool) {
 		return 0, 0, 0, 0, false
 	}
 	x, y, lineH = e.PointForOffset(sel.Start)
-	x -= e.scroll.X
-	y -= e.scroll.Y
+	sx, sy := e.scrollPos()
+	x -= sx
+	y -= sy
 	if y+lineH < 0 || y > e.viewH {
 		return 0, 0, 0, 0, false
 	}
@@ -722,7 +889,8 @@ type LineSnapshot struct {
 }
 
 func (e *Editor) LayoutSnapshot() LayoutSnapshot {
-	out := LayoutSnapshot{Width: e.lay.width, Height: e.lay.height, ViewHeight: e.viewH, ScrollX: e.scroll.X, ScrollY: e.scroll.Y}
+	sx, sy := e.scrollPos()
+	out := LayoutSnapshot{Width: e.lay.width, Height: e.lay.height, ViewHeight: e.viewH, ScrollX: sx, ScrollY: sy}
 	for _, ln := range e.lay.lines {
 		out.Lines = append(out.Lines, LineSnapshot{Text: ln.text, Origin: ln.origin, Count: ln.count, X: e.blockBox(ln.block).x + ln.prefix, Y: ln.y, Height: ln.height})
 		for _, span := range ln.spans {

@@ -70,7 +70,7 @@ func TestSourceLayoutReusedUntilInputsChange(t *testing.T) {
 
 	// 编辑后必须按新正文重排。
 	ed.SetSelection(0, 0)
-	ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "新"})
+	ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "新"})
 	view.Frame()
 	if calls == laid {
 		t.Fatal("编辑后没有重新排版")
@@ -84,7 +84,7 @@ func TestSourceLayoutReusedUntilInputsChange(t *testing.T) {
 
 	// 栏宽变化要重新折行，字号变化也是。
 	laid, wide := calls, len(ed.lay.lines)
-	view.SetSize(420, 700)
+	view.Resize(420, 700)
 	view.Frame()
 	if calls == laid || len(ed.lay.lines) <= wide {
 		t.Fatalf("变窄后应折出更多行：%d → %d", wide, len(ed.lay.lines))

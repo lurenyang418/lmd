@@ -16,7 +16,7 @@ func TestSourceFindRemainsVisibleAfterViewportResize(t *testing.T) {
 		t.Fatal("未找到匹配")
 	}
 	view.Frame()
-	view.SetSize(764, 560)
+	view.Resize(764, 560)
 	view.Frame()
 	view.Frame()
 	at, _ := ed.Selection()

@@ -43,7 +43,7 @@ func TestRemoteImageOverBudgetDoesNotLoop(t *testing.T) {
 	ed.ensureImages(t0)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		ed.drainImages(nil, t0)
+		ed.drainImages(t0)
 		if ed.remoteN == 0 && hits.Load() >= 1 {
 			break
 		}
@@ -61,7 +61,7 @@ func TestRemoteImageOverBudgetDoesNotLoop(t *testing.T) {
 	// 退避期内重复刷新帧不应再次发 HTTP 请求。
 	for i := 1; i <= 5; i++ {
 		ed.ensureImages(t0.Add(time.Duration(i) * time.Second))
-		ed.drainImages(nil, t0.Add(time.Duration(i)*time.Second))
+		ed.drainImages(t0.Add(time.Duration(i)*time.Second))
 	}
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("超预算后退避期内不应无限重发请求，实际命中 %d 次", got)
@@ -73,7 +73,7 @@ func TestRemoteImageOverBudgetDoesNotLoop(t *testing.T) {
 	ed.ensureImages(t1)
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		ed.drainImages(nil, t1)
+		ed.drainImages(t1)
 		if ed.ImageReady(urlA) {
 			break
 		}
@@ -106,7 +106,7 @@ func TestEnsureImagesScansTableCellImages(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		ed.drainImages(nil, t0)
+		ed.drainImages(t0)
 		if ed.ImageReady(cellURL) {
 			break
 		}
@@ -188,7 +188,7 @@ func TestFoldedDetailsDoesNotInflateHeightAndKeepsOffsets(t *testing.T) {
 	}
 
 	// 展开后文档高度应严格大于收起高度。
-	tt.ClickAt(detailsFrame.x+20, detailsFrame.y+16)
+	tt.ClickAt(ui.Point{X: detailsFrame.x+20, Y: detailsFrame.y+16})
 	tt.Frame()
 	if !(foldedDocH < ed.lay.height) {
 		t.Fatalf("折叠文档高度(%v)应严格小于展开高度(%v)", foldedDocH, ed.lay.height)
@@ -328,7 +328,7 @@ func TestLongLineWrapAvoidsCachePollution(t *testing.T) {
 func TestTableAlignedEmptyLeftClickAndVerticalSameColumn(t *testing.T) {
 	md := "上方段落文本内容较长\n\n| 左列 | 居中列 | 右对齐列 |\n| :--- | :---: | ---: |\n| A1 | B1 | C1 |\n| A2 | B2 | C2 |\n\n下方段落文本内容较长\n"
 	ed, tt := newTest(t, md)
-	tt.SetSize(720, 600)
+	tt.Resize(720, 600)
 	tt.Frame()
 
 	var table blockBox
@@ -345,7 +345,7 @@ func TestTableAlignedEmptyLeftClickAndVerticalSameColumn(t *testing.T) {
 	c1Off := offsetOf(t, ed, "C1")
 	_, c1Y, c1H := ed.PointForOffset(c1Off)
 	clickX := table.x + table.cols[2] + 4
-	tt.ClickAt(clickX, c1Y+c1H/2)
+	tt.ClickAt(ui.Point{X: clickX, Y: c1Y+c1H/2})
 	if a, _ := ed.Selection(); a != c1Off {
 		t.Fatalf("点击右对齐单元格左侧空白误落：got %d want %d (C1)", a, c1Off)
 	}
@@ -369,7 +369,7 @@ func TestTableAlignedEmptyLeftClickAndVerticalSameColumn(t *testing.T) {
 func TestVerticalGoalXAndCrossIndentScreenX(t *testing.T) {
 	md := "第一行比较长的普通正文内容\n\n\n> 引用块里的比较长的正文内容\n\n第三行比较长的普通正文内容\n"
 	ed, tt := newTest(t, md)
-	tt.SetSize(720, 600)
+	tt.Resize(720, 600)
 	tt.Frame()
 
 	// 在第一行靠右位置开始连续向下，经过引用块再到第三行，应保持目标横坐标。
@@ -444,7 +444,7 @@ func TestBlockRectPointForOffsetAndFrameTaskAndCompose(t *testing.T) {
 		t.Fatalf("组合光标应为 1，实际 %d", imeEd.comCaret)
 	}
 	x, y, h := imeEd.PointForOffset(0)
-	imeTT.ClickAt(x, y+h/2)
+	imeTT.ClickAt(ui.Point{X: x, Y: y + h/2})
 	if imeEd.compose != "" || imeEd.comCaret != 0 {
 		t.Fatalf("点击应调 cancelCompose 清空 compose 与 comCaret：compose=%q caret=%d", imeEd.compose, imeEd.comCaret)
 	}

@@ -121,7 +121,7 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			// 在正文段落中输入，避免将格式断言落在文末的等宽代码块里。
 			at := len([]rune(strings.SplitN(ed.Text(), "\n", 2)[0])) + 1
 			ed.SetSelection(at, at)
-			ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "中文输入验证 🌿 "})
+			ed.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "中文输入验证 🌿 "})
 			inserted := ed.Markdown()
 			if !strings.Contains(inserted, "中文输入验证 🌿") {
 				err = fmt.Errorf("中文与 emoji 插入失败")
@@ -150,12 +150,12 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			results["formatting"] = true
 			beforeCompose := ed.Markdown()
 			ed.SetSelection(len([]rune(ed.Text())), len([]rune(ed.Text())))
-			ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputCompose, Text: "中文组字", Caret: 2})
+			ed.HandleInput(ui.InputEvent{Kind: ui.InputCompose, Text: "中文组字", Caret: 2})
 			if ed.Markdown() != beforeCompose {
 				err = fmt.Errorf("未提交的组合输入写入了文档")
 				return
 			}
-			ed.HandleInput(nil, ui.InputEvent{Kind: ui.InputCompose, Text: ""})
+			ed.HandleInput(ui.InputEvent{Kind: ui.InputCompose, Text: ""})
 			app.syncAll()
 			results["composition"] = true
 			app.settings.AutoSave = false
@@ -225,7 +225,7 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			first := app.active().editor.Markdown()
 			app.command("new")
 			second := app.active()
-			second.editor.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "独立草稿 🌿"})
+			second.editor.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "独立草稿 🌿"})
 			app.syncAll()
 			for i, tab := range app.tabs {
 				if tab.id == firstID {
@@ -338,6 +338,10 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			_ = os.WriteFile("verification/native-layout-diagnostic.png", diagnostic, 0644)
 		}
 		mygo.RunOnMain(func() {
+			if got := mygo.Theme.Source(); got != mygo.ThemeLight {
+				err = fmt.Errorf("切到浅色主题后原生窗口外观未同步：got %q, want %q", got, mygo.ThemeLight)
+				return
+			}
 			ed, ok := app.active().editor.(*nativeeditor.Editor)
 			if !ok {
 				err = fmt.Errorf("窗口没有使用原生编辑器")
@@ -431,9 +435,9 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			_ = os.WriteFile("verification/native-format-bar.png", shot, 0644)
 			results["formatBarScreenshot"] = "verification/native-format-bar.png"
 		}
-		mygo.RunOnMain(func() { app.active().editor.SetSelection(0, 0) })
+		mygo.RunOnMain(func() { app.active().editor.SetSelection(0, 0); app.notify() })
 		// 侧栏切到文档页截图，核对工作区标题、文件树字号与红绿灯的对齐。
-		mygo.RunOnMain(func() { app.sidebarMode = "documents" })
+		mygo.RunOnMain(func() { app.sidebarMode = "documents"; app.notify() })
 		win.Invalidate()
 		refreshVerificationWindow(win)
 		time.Sleep(150 * time.Millisecond)
@@ -441,35 +445,51 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			_ = os.WriteFile("verification/native-sidebar-documents.png", shot, 0644)
 			results["sidebarDocumentsScreenshot"] = "verification/native-sidebar-documents.png"
 		}
-		mygo.RunOnMain(func() { app.sidebarMode = "" })
+		mygo.RunOnMain(func() { app.sidebarMode = ""; app.notify() })
 		// 在真实窗口中改变侧栏宽度，再切到设置核对已提交的布局边界。
 		var mainSide, settingsSide ui.Rect
 		var originalSidebar float32
 		mygo.RunOnMain(func() {
 			originalSidebar = app.settings.SidebarWidth
 			app.settings.SidebarWidth = 320
-			app.verifyStep = func(c *ui.Context) { mainSide = app.sidebarHandle.Bounds(c) }
+			app.notify()
 		})
-		for i := 0; i < 3; i++ {
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
 			win.Invalidate()
 			refreshVerificationWindow(win)
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
+			mygo.RunOnMain(func() {
+				if app.sidebarEl.Valid() {
+					mainSide = app.sidebarEl.Bounds()
+				}
+			})
+			if mainSide.W >= 300 {
+				break
+			}
 		}
 		mygo.RunOnMain(func() {
 			app.settingsOn = true
-			app.verifyStep = func(c *ui.Context) { settingsSide = app.settingsSidebarHandle.Bounds(c) }
+			app.notify()
 		})
-		for i := 0; i < 3; i++ {
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
 			win.Invalidate()
 			refreshVerificationWindow(win)
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
+			mygo.RunOnMain(func() {
+				if app.settingsSidebarEl.Valid() {
+					settingsSide = app.settingsSidebarEl.Bounds()
+				}
+			})
+			if settingsSide.W > 0 {
+				break
+			}
 		}
 		mygo.RunOnMain(func() {
-			app.verifyStep = nil
 			if mainSide.W <= 0 || mainSide.X != settingsSide.X || mainSide.W != settingsSide.W {
 				err = fmt.Errorf("切换设置后侧栏宽度不一致：%+v / %+v", mainSide, settingsSide)
 			}
 			app.settings.SidebarWidth = originalSidebar
+			app.notify()
 		})
 		if err != nil {
 			finishNativeVerification(results, err)
@@ -478,7 +498,7 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 		results["settingsSidebarMatchesMain"] = true
 		// 设置页逐个分类截图，核对与设计一致。
 		for _, tab := range settingsTabs {
-			mygo.RunOnMain(func() { app.settingsOn, app.settingsSection = true, tab.id })
+			mygo.RunOnMain(func() { app.settingsOn, app.settingsSection = true, tab.id; app.notify() })
 			win.Invalidate()
 			refreshVerificationWindow(win)
 			time.Sleep(150 * time.Millisecond)
@@ -486,7 +506,7 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 				_ = os.WriteFile("verification/native-settings-"+tab.id+".png", shot, 0644)
 			}
 		}
-		mygo.RunOnMain(func() { app.settingsOn, app.settingsSection = false, "" })
+		mygo.RunOnMain(func() { app.settingsOn, app.settingsSection = false, ""; app.notify() })
 		results["settingsPages"] = len(settingsTabs)
 		if err := verifyNativeUpdateFlow(win, app); err != nil {
 			finishNativeVerification(results, err)
@@ -502,6 +522,7 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 				app.updates.mu.Unlock()
 				app.updateOpen, app.updateDownloading = true, state == "downloading"
 				app.updateDownloaded, app.updateTotal = 45, 100
+				app.notify()
 			})
 			win.Invalidate()
 			refreshVerificationWindow(win)
@@ -515,6 +536,7 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			app.updates.pending, app.updates.installed = nil, false
 			app.updates.mu.Unlock()
 			app.updateOpen, app.updateDownloading, app.updateDownloaded, app.updateTotal = false, false, 0, 0
+			app.notify()
 		})
 		results["updateDialog"] = true
 		// 导出走与菜单相同的生成路径，只是把结果写进验证目录而不弹保存框。
@@ -637,6 +659,7 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 				return
 			}
 			app.exportOpen = false
+			app.notify()
 		})
 		if err != nil {
 			finishNativeVerification(results, err)
@@ -779,8 +802,8 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 		refreshVerificationWindow(win)
 		time.Sleep(200 * time.Millisecond)
 		mygo.RunOnMain(func() {
-			if app.tabScroll.MaxX <= 0 || app.tabScroll.X < app.tabScroll.MaxX-1 {
-				err = fmt.Errorf("末尾标签未完整滚入视口：%+v", app.tabScroll)
+			if app.tabScroll.MaxX() <= 0 || app.tabScroll.X() < app.tabScroll.MaxX()-1 {
+				err = fmt.Errorf("末尾标签未完整滚入视口：X=%v MaxX=%v", app.tabScroll.X(), app.tabScroll.MaxX())
 			}
 		})
 		if err == nil {
@@ -788,8 +811,8 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 			refreshVerificationWindow(win)
 			time.Sleep(200 * time.Millisecond)
 			mygo.RunOnMain(func() {
-				if app.tabScroll.X > 1 {
-					err = fmt.Errorf("首个标签未完整滚入视口：%+v", app.tabScroll)
+				if app.tabScroll.X() > 1 {
+					err = fmt.Errorf("首个标签未完整滚入视口：X=%v MaxX=%v", app.tabScroll.X(), app.tabScroll.MaxX())
 				}
 				app.selectTab(len(app.tabs) - 1)
 			})

@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -161,7 +162,7 @@ func TestNativeVisualNarrowWindowKeepsActionsInBounds(t *testing.T) {
 	useStubEditors(t)
 	app.adopt(app.files.Current(), "正文")
 	for i := 0; i < 12; i++ {
-		app.adopt(app.files.New(), "另一个文档")
+		app.adopt(app.files.store.New(fmt.Sprintf("笔记-%d.md", i+1), ""), "另一个文档")
 	}
 	view := ui.NewTester(app.View, 480, 600)
 	if _, ok := view.Find("文档导航"); ok {
@@ -240,6 +241,7 @@ func TestFindBarReplaceAndReadingMode(t *testing.T) {
 		t.Fatalf("空查找不应触发替换：%q %q", editor.text, app.findNote)
 	}
 	app.findQuery, app.replaceText = "正文", "替换"
+	app.notify()
 	if err := view.Click("替换"); err != nil {
 		t.Fatal(err)
 	}
@@ -336,14 +338,14 @@ func TestSidebarResizeByDragging(t *testing.T) {
 	}
 	x, y := handle.X+handle.W/2, handle.Y+handle.H/2
 	// 拖动中途多次移动并插入空帧，宽度只跟随指针相对按下点的位移，不重复累加。
-	view.Press(x, y)
-	view.Move(x+30, y)
+	view.Press(ui.Point{X: x, Y: y}, 0)
+	view.MoveTo(ui.Point{X: x + 30, Y: y})
 	view.Frame()
 	view.Frame()
-	view.Move(x+80, y)
+	view.MoveTo(ui.Point{X: x + 80, Y: y})
 	view.Frame()
 	view.Frame()
-	view.Release(x+80, y)
+	view.Release(ui.Point{X: x + 80, Y: y})
 	view.Frame()
 	if app.settings.SidebarWidth != sidebarDefaultWidth+80 {
 		t.Fatalf("拖动后侧栏宽度应为 %d，得到 %v", sidebarDefaultWidth+80, app.settings.SidebarWidth)
@@ -361,9 +363,9 @@ func TestSidebarResizeByDragging(t *testing.T) {
 	}
 	handle, _ = view.Find("调整侧栏宽度")
 	x = handle.X + handle.W/2
-	view.Press(x, y)
-	view.Move(x+1000, y)
-	view.Release(x+1000, y)
+	view.Press(ui.Point{X: x, Y: y}, 0)
+	view.MoveTo(ui.Point{X: x + 1000, Y: y})
+	view.Release(ui.Point{X: x + 1000, Y: y})
 	view.Frame()
 	if app.settings.SidebarWidth != sidebarMaxWidth {
 		t.Fatalf("侧栏宽度应限制在 %d，得到 %v", sidebarMaxWidth, app.settings.SidebarWidth)
@@ -396,6 +398,7 @@ func TestViewTreeFilterCacheAndEmptyQueryFastPath(t *testing.T) {
 	view := ui.NewTester(app.View, 1100, 760)
 	// 空查询与纯空白查询走零分配快路径，不构建过滤缓存。
 	app.navQuery = "   "
+	app.notify()
 	view.Frame()
 	if app.navFilterMap != nil {
 		t.Fatal("空查询不应分配文件树过滤缓存")
@@ -406,6 +409,7 @@ func TestViewTreeFilterCacheAndEmptyQueryFastPath(t *testing.T) {
 
 	// 非空查询构建缓存，大小写不敏感匹配并自动展开命中目录。
 	app.navQuery = "  SPRING "
+	app.notify()
 	view.Frame()
 	if !view.HasText("日记") || !view.HasText("Spring.md") || view.HasText("Winter.md") || view.HasText("Readme.md") {
 		t.Fatal("文件树过滤结果不符合预期")
@@ -423,6 +427,7 @@ func TestViewTreeFilterCacheAndEmptyQueryFastPath(t *testing.T) {
 	// 树版本号更新后缓存应失效并重新计算。
 	app.treeGen.Add(1)
 	app.tree = []workspace.Node{{Name: "Spring-New.md", Path: "Spring-New.md"}}
+	app.notify()
 	view.Frame()
 	if !view.HasText("Spring-New.md") || view.HasText("Spring.md") {
 		t.Fatal("文件树更新后过滤缓存未失效")

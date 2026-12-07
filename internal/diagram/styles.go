@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 func attributes(s string) (Attributes, error) {
@@ -60,41 +60,41 @@ func safeColor(s string) bool {
 }
 
 // cssColor 把安全颜色子集转成绘制颜色。none 与 transparent 的透明度为 0。
-func cssColor(s string) (ui.Color, bool) {
+func cssColor(s string) (style.Color, bool) {
 	switch s {
 	case "", "none", "transparent":
-		return ui.Color{}, s != ""
+		return style.Color{}, s != ""
 	case "red":
-		return ui.Hex("#d03b3b"), true
+		return style.Hex("#d03b3b"), true
 	case "green":
-		return ui.Hex("#1b8a4a"), true
+		return style.Hex("#1b8a4a"), true
 	case "blue":
-		return ui.Hex("#2a78d6"), true
+		return style.Hex("#2a78d6"), true
 	case "black":
-		return ui.Hex("#1c1a17"), true
+		return style.Hex("#1c1a17"), true
 	case "white":
-		return ui.Hex("#ffffff"), true
+		return style.Hex("#ffffff"), true
 	case "gray":
-		return ui.Hex("#8a8178"), true
+		return style.Hex("#8a8178"), true
 	case "orange":
-		return ui.Hex("#eb6834"), true
+		return style.Hex("#eb6834"), true
 	case "yellow":
-		return ui.Hex("#eda100"), true
+		return style.Hex("#eda100"), true
 	case "purple":
-		return ui.Hex("#6b4ca8"), true
+		return style.Hex("#6b4ca8"), true
 	case "pink":
-		return ui.Hex("#e87ba4"), true
+		return style.Hex("#e87ba4"), true
 	case "lightblue":
-		return ui.Hex("#b9d6f2"), true
+		return style.Hex("#b9d6f2"), true
 	case "lightgreen":
-		return ui.Hex("#c6e6d4"), true
+		return style.Hex("#c6e6d4"), true
 	}
 	if strings.HasPrefix(s, "#") && (len(s) == 4 || len(s) == 7 || len(s) == 9) {
 		if _, err := strconv.ParseUint(s[1:], 16, 32); err == nil {
-			return ui.Hex(s), true
+			return style.Hex(s), true
 		}
 	}
-	return ui.Color{}, false
+	return style.Color{}, false
 }
 
 func mergeAttributes(a, b Attributes) Attributes {

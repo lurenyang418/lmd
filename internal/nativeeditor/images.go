@@ -142,9 +142,13 @@ func (e *Editor) wantImage(url string) {
 func (e *Editor) notifyImage() {
 	e.wakeMu.RLock()
 	fn := e.wake
+	c := e.ctx
 	e.wakeMu.RUnlock()
 	if fn != nil {
 		fn()
+	}
+	if c != nil {
+		c.Post(func() { e.touch() })
 	}
 }
 
@@ -158,7 +162,7 @@ const maxCachedImages = 32
 const maxImagePixels = 16 << 20
 
 // drainImages 在 UI 线程解码，后台从不读写图片缓存或布局。
-func (e *Editor) drainImages(c *ui.Context, now time.Time) {
+func (e *Editor) drainImages(now time.Time) {
 	for {
 		select {
 		case res := <-e.imgCh:
@@ -201,9 +205,6 @@ func (e *Editor) drainImages(c *ui.Context, now time.Time) {
 			delete(e.failedAt, res.url)
 			e.images[res.url] = pic
 			e.imageRev++
-			if c != nil {
-				c.Invalidate()
-			}
 		default:
 			return
 		}

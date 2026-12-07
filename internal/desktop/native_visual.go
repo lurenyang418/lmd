@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -15,19 +16,30 @@ import (
 )
 
 // 侧栏、标签与切换控件的配色。深浅两套同一暖色相，层次靠填充明度区分，不描边。
-type nativePalette struct{ glassTop, glassBottom, shadow, tab, switchBG, switchOn ui.Color }
+type nativePalette struct{ glassTop, glassBottom, shadow, tab, switchBG, switchOn style.Color }
 
 func nativeColors(dark bool) nativePalette {
 	if dark {
-		return nativePalette{ui.Hex("#302d2a"), ui.Hex("#282624"), ui.Hex("#00000040"), ui.Hex("#33302d"), ui.Hex("#23211f"), ui.Hex("#3d3935")}
+		return nativePalette{style.Hex("#302d2a"), style.Hex("#282624"), style.Hex("#00000040"), style.Hex("#33302d"), style.Hex("#23211f"), style.Hex("#3d3935")}
 	}
-	return nativePalette{ui.Hex("#f5f1e8"), ui.Hex("#eee6da"), ui.Hex("#7052391f"), ui.Hex("#eeeae2"), ui.Hex("#e8e0d5"), ui.Hex(nativeLightPaper)}
+	return nativePalette{style.Hex("#f5f1e8"), style.Hex("#eee6da"), style.Hex("#7052391f"), style.Hex("#eeeae2"), style.Hex("#e8e0d5"), style.Hex(nativeLightPaper)}
 }
 
 // nativeGlass 是浮起的侧栏面板：轻微渐变加柔和阴影，不画描边。
-func nativeGlass(c *ui.Context) ui.Element {
-	p := nativeColors(c.Theme().Dark)
-	return ui.Column(c).Radius(18).Gradient(p.glassTop, p.glassBottom, 180).Shadow(2, 4, 20, 0, p.shadow).Padding(16).Gap(14)
+func nativeGlass() ui.Element {
+	c := ui.Current()
+	return ui.Column().Style(
+		style.Radius(18),
+		style.Dynamic(func() style.Attr {
+			p := nativeColors(c.Theme().Dark)
+			return style.Of(
+				ui.GradientFill(ui.LinearGradient{From: p.glassTop, To: p.glassBottom, Angle: 180}),
+				style.Shadow(style.BoxShadow{X: 2, Y: 4, Blur: 20, Spread: 0, Color: p.shadow}),
+			)
+		}),
+		style.Padding(16),
+		style.Gap(14),
+	)
 }
 
 // uiBaseFontSize 是界面设计稿对应的正文字号：字号设置取这个值时界面按原尺寸绘制。
@@ -37,88 +49,130 @@ const uiBaseFontSize = 16
 const uiThemeFontSize = 12
 
 // scaled 把设计稿里的字号、文字行高和随文图标按字号设置等比缩放，整个界面的文字随设置一起变化。
-func scaled(c *ui.Context, v float32) float32 {
+func scaled(v float32) float32 {
+	c := ui.Current()
 	return v * c.Theme().FontSize / uiThemeFontSize
 }
-func nativeIconButton(c *ui.Context, icon, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(28, 28).Radius(10).Label(label).TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer)
-	if b.Hovered() {
-		b.Background(c.Theme().Surface).TextColor(c.Theme().Text)
-	}
-	b.Children(func() { ui.Icon(c, nativeIcons[icon]).Size(16, 16) })
+
+func scaledPx(v float32) func() style.Length {
+	c := ui.Current()
+	return func() style.Length { return style.Px(v * c.Theme().FontSize / uiThemeFontSize) }
+}
+
+func scaledNum(v float32) func() float32 {
+	c := ui.Current()
+	return func() float32 { return v * c.Theme().FontSize / uiThemeFontSize }
+}
+
+func nativeIconButton(icon, label string) ui.Element {
+	b := ui.ButtonBase().Style(
+		style.Width(28),
+		style.Height(28),
+		style.Radius(10),
+		style.TextColor(style.Palette.TextMuted),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(style.Palette.Surface), style.TextColor(style.Palette.Text)),
+	).Label(label)
+	b.Children(func() { ui.Icon(nativeIcons[icon]).Style(style.Width(16), style.Height(16)) })
 	return b
 }
 
 // nativeCloseButton 是标签上的小号关闭按钮。
-func nativeCloseButton(c *ui.Context, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(18, 18).Radius(6).Label(label).TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer)
-	if b.Hovered() {
-		b.Background(c.Theme().Border).TextColor(c.Theme().Text)
-	}
-	b.Children(func() { ui.Icon(c, nativeIcons["x"]).Size(11, 11) })
+func nativeCloseButton(label string) ui.Element {
+	b := ui.ButtonBase().Style(
+		style.Width(18),
+		style.Height(18),
+		style.Radius(6),
+		style.TextColor(style.Palette.TextMuted),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(style.Palette.Border), style.TextColor(style.Palette.Text)),
+	).Label(label)
+	b.Children(func() { ui.Icon(nativeIcons["x"]).Style(style.Width(11), style.Height(11)) })
 	return b
 }
-func nativeTextButton(c *ui.Context, label string) ui.Element {
-	b := ui.ButtonBase(c).Height(scaled(c, 30)).Padding(4, 10).Radius(10).Label(label).Cursor(ui.CursorPointer)
-	if b.Hovered() {
-		b.Background(c.Theme().Surface)
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(scaled(c, 12)).SingleLine() })
+
+func nativeTextButton(label string) ui.Element {
+	b := ui.ButtonBase().Style(
+		style.Height(scaledPx(30)),
+		style.Padding(4, 10),
+		style.Radius(10),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(style.Palette.Surface)),
+	).Label(label)
+	b.Children(func() {
+		ui.Text(label).Style(style.FontSize(scaledNum(12)), style.SingleLine(true))
+	})
 	return b
 }
 
 // nativeTitleBarHeight 是标题栏高度；红绿灯、标签栏和侧栏品牌行的中心都落在它的一半处。
 const nativeTitleBarHeight = 52
 
-func (a *nativeApp) viewTitleBar(c *ui.Context, bar ui.TitleBar) {
-	left := float32(12)
-	w, _ := c.Size()
-	if a.sidebar < 80 || w < 600 {
-		left = max(8, bar.Left+8)
-	}
-	ui.Row(c).Height(nativeTitleBarHeight).Padding(8, max(12, bar.Right), 8, left).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
-		if a.sidebar < 80 || w < 600 {
-			if nativeIconButton(c, "panel-left", "展开侧栏").Clicked() {
-				a.command("sidebar")
+func (a *nativeApp) viewTitleBar() {
+	c := ui.Current()
+	barSig := c.TitleBar()
+	winSize := c.Size()
+	collapsed := ui.NewMemo(func() bool {
+		return a.sidebarSig.Get() < 80 || winSize.Get().Width < 600
+	})
+	ui.Row().Style(
+		style.Height(nativeTitleBarHeight),
+		style.Dynamic(func() style.Attr {
+			bar := barSig.Get()
+			left := float32(12)
+			if collapsed.Get() {
+				left = max(8, bar.Left+8)
 			}
-		}
-		// 滚动条位于裁剪区下方，标签仍可横向滚动；右侧操作始终完整显示。
-		ui.Box(c).Grow(1).MinWidth(0).Height(36).Clip().Children(func() {
-			ui.ScrollHorizontal(c).FillWidth().Height(48).Shrink(0).AlignItems(ui.Start).TrackScroll(&a.tabScroll).Children(func() { a.viewTabs(c) })
+			return style.Padding(8, max(12, bar.Right), 8, left)
+		}),
+		style.Gap(4),
+		style.Align(style.Center),
+	).DragWindow().Children(func() {
+		ui.Show(collapsed, func() {
+			nativeIconButton("panel-left", "展开侧栏").OnClick(func() {
+				a.command("sidebar")
+			})
 		})
-		if nativeIconButton(c, "plus", "新建文档").Shrink(0).Clicked() {
+		// 滚动条位于裁剪区下方，标签仍可横向滚动；右侧操作始终完整显示。
+		ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Height(36), style.Overflow(style.Clip)).Children(func() {
+			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.Height(48), style.NoShrink(true), style.Align(style.Start)).TrackScroll(a.tabScroll).Children(func() { a.viewTabs() })
+		})
+		nativeIconButton("plus", "新建文档").Style(style.NoShrink(true)).OnClick(func() {
 			a.command("new")
-		}
-		nativeIconButton(c, "download", "导出文档").Shrink(0).Menu(a.exportMenu)
-		nativeIconButton(c, "ellipsis", "更多操作").Shrink(0).Menu(a.actionMenu)
+		})
+		nativeIconButton("download", "导出文档").Style(style.NoShrink(true)).Menu(a.exportMenu)
+		nativeIconButton("ellipsis", "更多操作").Style(style.NoShrink(true)).Menu(a.actionMenu)
 	})
 }
 
 func (a *nativeApp) exportMenu(m *ui.Menu) {
-	if m.Item("导出 HTML…").Chosen() {
+	m.Item("导出 HTML…").OnClick(func() {
 		a.command("export-html")
-	}
-	if m.Item("导出 PDF…").Chosen() {
+	})
+	m.Item("导出 PDF…").OnClick(func() {
 		a.command("export-pdf")
-	}
+	})
 	m.Separator()
-	if m.Item("在浏览器中预览").Chosen() {
+	m.Item("在浏览器中预览").OnClick(func() {
 		a.previewExport(a.settings.Export)
-	}
-	if m.Item("导出设置…").Chosen() {
+	})
+	m.Item("导出设置…").OnClick(func() {
 		a.settingsOn, a.settingsSection = true, "export"
-	}
+		a.notify()
+	})
 }
+
 func (a *nativeApp) actionMenu(m *ui.Menu) {
 	choose := func(items []struct{ id, label string }) {
 		for _, item := range items {
+			id := item.id
 			entry := m.Item(item.label)
-			if a.reading && editingCommand(item.id) {
+			if a.reading && editingCommand(id) {
 				entry.Disabled(true)
 			}
-			if entry.Chosen() {
-				a.command(item.id)
-			}
+			entry.OnClick(func() {
+				a.command(id)
+			})
 		}
 	}
 	choose([]struct{ id, label string }{{"new", "新建文档"}, {"open", "打开文件…"}, {"folder", "打开文件夹…"}})
@@ -135,38 +189,39 @@ func (a *nativeApp) actionMenu(m *ui.Menu) {
 	if a.reading {
 		reading = "退出阅读模式"
 	}
-	if m.Item(reading).Chosen() {
+	m.Item(reading).OnClick(func() {
 		a.command("reading")
-	}
-	if m.Item(source).Chosen() {
+	})
+	m.Item(source).OnClick(func() {
 		a.command("source")
-	}
+	})
 	m.Submenu("格式", func(m *ui.Menu) {
 		for _, item := range nativeFormats {
 			if item.id == "" {
 				m.Separator()
 				continue
 			}
+			id := item.id
 			entry := m.Item(item.label)
 			// 阅读模式下正文不可改，格式菜单整组置灰。
 			if a.reading {
 				entry.Disabled(true)
 			}
-			if entry.Chosen() {
-				a.command(item.id)
-			}
+			entry.OnClick(func() {
+				a.command(id)
+			})
 		}
 	})
 	m.Separator()
-	if m.Item("命令面板").Chosen() {
+	m.Item("命令面板").OnClick(func() {
 		a.command("command-palette")
-	}
-	if m.Item("快捷键速查").Chosen() {
+	})
+	m.Item("快捷键速查").OnClick(func() {
 		a.command("shortcut-help")
-	}
-	if m.Item("设置").Chosen() {
+	})
+	m.Item("设置").OnClick(func() {
 		a.command("settings")
-	}
+	})
 }
 
 // nativeFormats 是“格式”菜单的全部条目，空 id 表示分隔线。
@@ -178,91 +233,165 @@ var nativeFormats = []struct{ id, label, icon string }{
 	{"link", "链接", "link"}, {"image", "图片", "image"}, {"table", "表格", "table"}, {"codeblock", "代码块", "square-code"}, {"hr", "分隔线", "minus"},
 }
 
-func (a *nativeApp) viewTabs(c *ui.Context) {
-	ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
-		for i, tab := range a.tabs {
-			index := i
-			doc, _ := a.document(tab.id)
-			name := doc.Name
-			if name == "" {
-				name = "未命名.md"
-			}
-			ui.Box(c.Key(tab.id)).Children(func() {
-				row := ui.Row(c).Height(36).MaxWidth(240).Radius(10).Padding(0, 8).AlignItems(ui.Center)
-				if i == a.current {
-					row.Background(nativeColors(c.Theme().Dark).tab)
-					if a.visibleTabID != tab.id {
-						row.ScrollIntoView()
-						a.visibleTabID = tab.id
-					}
-				}
-				row.Children(func() {
-					b := ui.ButtonBase(c).Height(36).MaxWidth(200).MinWidth(0).Gap(8).Padding(0, 4).Label(name).TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer)
-					if i == a.current {
-						b.TextColor(c.Theme().Text).FontWeight(500)
-					}
-					b.Children(func() {
-						ui.Icon(c, nativeIcons["file-text"]).Size(scaled(c, 12), scaled(c, 12)).Shrink(0)
-						ui.Text(c, name).FontSize(scaled(c, 12)).SingleLine().MinWidth(0).Shrink(1)
-						if doc.Dirty || a.pendingEdit(tab) {
-							ui.Text(c, "●").FontSize(scaled(c, 7)).TextColor(c.Theme().Accent)
-						}
-					})
-					if b.Clicked() {
-						a.selectTab(index)
-					}
-					if nativeCloseButton(c, "关闭 "+name).Clicked() {
-						a.selectTab(index)
-						a.command("close-tab")
-					}
-				})
-			})
+func (a *nativeApp) watchActiveEditorRev() {
+	if tab := a.active(); tab != nil && tab.editor != nil {
+		if rev, ok := tab.editor.(interface{ Revision() uint64 }); ok {
+			_ = rev.Revision()
 		}
-	})
+	}
 }
-func (a *nativeApp) viewSidebar(c *ui.Context) {
-	// 顶部不留内边距：品牌行自己占满标题栏高度，和红绿灯、标签栏共用一条中线。
-	nativeGlass(c).Fill().Padding(0, 16, 16, 16).Label("文档导航").Bind(&a.sidebarHandle).Children(func() {
-		bar := c.TitleBar()
-		// macOS 的红绿灯压在侧栏左上角，品牌标识让出它的位置。
-		brandLeft := float32(0)
-		if bar.Left > 0 {
-			brandLeft = 64
-		}
-		// 侧栏外边距 8 加行高的一半正好落在标题栏中线 26 上；固定高度不随窗口变矮而压缩，按钮不会上移。
-		ui.Row(c).Height(nativeTitleBarHeight-16).Shrink(0).Margin(0, -6, 0, 0).Padding(0, 0, 0, brandLeft).Gap(7).AlignItems(ui.Center).DragWindow().Children(func() {
-			ui.Icon(c, nativeIcons["square-pen"]).Size(scaled(c, 15), scaled(c, 15)).Shrink(0).TextColor(c.Theme().TextMuted)
-			ui.Text(c, "lmd").FontSize(scaled(c, 13)).FontWeight(600).TextColor(c.Theme().Text).SingleLine()
-			ui.Spacer(c)
-			if nativeIconButton(c, "panel-left", "收起侧栏").Shrink(0).Clicked() {
-				a.command("sidebar")
+
+func (a *nativeApp) viewTabs() {
+	c := ui.Current()
+	ui.Dynamic(func() {
+		_ = a.uiRev.Get()
+		a.watchActiveEditorRev()
+		dark := c.Theme().Dark
+		ui.Row().Style(style.Gap(6), style.Align(style.Start)).Children(func() {
+			for i, tab := range a.tabs {
+				index := i
+				curTab := tab
+				doc, _ := a.document(curTab.id)
+				name := doc.Name
+				if name == "" {
+					name = "未命名.md"
+				}
+				active := i == a.current
+				ui.Box().Key(curTab.id).Children(func() {
+					rowAttrs := []style.Attr{
+						style.Height(36),
+						style.MaxWidth(240),
+						style.Radius(10),
+						style.Padding(0, 8),
+						style.Align(style.Center),
+					}
+					if active {
+						rowAttrs = append(rowAttrs, style.Background(nativeColors(dark).tab))
+					}
+					row := ui.Row().Style(rowAttrs...)
+					if active && a.visibleTabID != curTab.id {
+						row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						a.visibleTabID = curTab.id
+					}
+					row.Children(func() {
+						btnAttrs := []style.Attr{
+							style.Height(36),
+							style.MaxWidth(200),
+							style.MinWidth(0),
+							style.Gap(8),
+							style.Padding(0, 4),
+							style.TextColor(style.Palette.TextMuted),
+							style.Cursor(style.CursorPointer),
+						}
+						if active {
+							btnAttrs = append(btnAttrs, style.TextColor(style.Palette.Text), style.FontWeight(500))
+						}
+						b := ui.ButtonBase().Style(btnAttrs...).Label(name)
+						b.Children(func() {
+							ui.Icon(nativeIcons["file-text"]).Style(style.Width(scaledPx(12)), style.Height(scaledPx(12)), style.NoShrink(true))
+							ui.Text(name).Style(style.FontSize(scaledNum(12)), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
+							if doc.Dirty || a.pendingEdit(curTab) {
+								ui.Text("●").Style(style.FontSize(scaledNum(7)), style.TextColor(style.Palette.Accent))
+							}
+						})
+						b.OnClick(func() {
+							a.selectTab(index)
+						})
+						nativeCloseButton("关闭 " + name).OnClick(func() {
+							a.selectTab(index)
+							a.command("close-tab")
+						})
+					})
+				})
 			}
 		})
-		ui.Row(c).Height(scaled(c, 34)).Shrink(0).Padding(3).Gap(3).Radius(10).Background(nativeColors(c.Theme().Dark).switchBG).Children(func() {
+	})
+}
+
+func (a *nativeApp) viewSidebar() {
+	// 顶部不留内边距：品牌行自己占满标题栏高度，和红绿灯、标签栏共用一条中线。
+	c := ui.Current()
+	barSig := c.TitleBar()
+	nativeGlass().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 16, 16, 16)).Label("文档导航").Ref(&a.sidebarEl).Children(func() {
+		// 侧栏外边距 8 加行高的一半正好落在标题栏中线 26 上；固定高度不随窗口变矮而压缩，按钮不会上移。
+		ui.Row().Style(
+			style.Height(nativeTitleBarHeight-16),
+			style.NoShrink(true),
+			style.Margin(0, -6, 0, 0),
+			style.Dynamic(func() style.Attr {
+				// macOS 的红绿灯压在侧栏左上角，品牌标识让出它的位置。
+				brandLeft := float32(0)
+				if barSig.Get().Left > 0 {
+					brandLeft = 64
+				}
+				return style.Padding(0, 0, 0, brandLeft)
+			}),
+			style.Gap(7),
+			style.Align(style.Center),
+		).DragWindow().Children(func() {
+			ui.Icon(nativeIcons["square-pen"]).Style(style.Width(scaledPx(15)), style.Height(scaledPx(15)), style.NoShrink(true), style.TextColor(style.Palette.TextMuted))
+			ui.Text("lmd").Style(style.FontSize(scaledNum(13)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
+			ui.Spacer()
+			nativeIconButton("panel-left", "收起侧栏").Style(style.NoShrink(true)).OnClick(func() {
+				a.command("sidebar")
+			})
+		})
+		ui.Row().Style(
+			style.Height(scaledPx(34)),
+			style.NoShrink(true),
+			style.Padding(3),
+			style.Gap(3),
+			style.Radius(10),
+			style.Background(func() style.Color { return nativeColors(c.Theme().Dark).switchBG }),
+		).Children(func() {
 			for _, item := range []struct{ id, label string }{{"documents", "文档"}, {"outline", "大纲"}} {
-				selected := a.sidebarMode == item.id || (a.sidebarMode == "" && item.id == "outline")
-				ink := c.Theme().TextMuted
-				if selected {
-					ink = c.Theme().Text
+				id, label := item.id, item.label
+				isSelected := func() bool {
+					m := a.sidebarModeSig.Get()
+					return m == id || (m == "" && id == "outline")
 				}
-				b := ui.ButtonBase(c).Grow(1).MinWidth(0).Height(scaled(c, 28)).Radius(10).Label(item.label).Cursor(ui.CursorPointer)
-				if selected {
-					p := nativeColors(c.Theme().Dark)
-					b.Background(p.switchOn).Shadow(0, 1, 4, 0, p.shadow)
-				}
-				b.Children(func() { ui.Text(c, item.label).FontSize(scaled(c, 12)).TextColor(ink).SingleLine() })
-				if b.Clicked() {
-					a.sidebarMode = item.id
-				}
+				b := ui.ButtonBase().Style(
+					style.Grow(1),
+					style.MinWidth(0),
+					style.Height(scaledPx(28)),
+					style.Radius(10),
+					style.Cursor(style.CursorPointer),
+					style.Dynamic(func() style.Attr {
+						if !isSelected() {
+							return style.Attr{}
+						}
+						p := nativeColors(c.Theme().Dark)
+						return style.Of(
+							style.Background(p.switchOn),
+							style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: p.shadow}),
+						)
+					}),
+				).Label(label)
+				b.Children(func() {
+					ui.Text(label).Style(
+						style.FontSize(scaledNum(12)),
+						style.TextColor(func() style.Color {
+							if isSelected() {
+								return style.Palette.Text
+							}
+							return style.Palette.TextMuted
+						}),
+						style.SingleLine(true),
+					)
+				})
+				b.OnClick(func() {
+					a.sidebarMode = id
+					a.notify()
+				})
 			}
 		})
 		// 滚动区向右伸进面板的内边距，滚动条贴着面板边缘，不压在文件名上。
-		ui.Scroll(c).Grow(1).MinHeight(0).Margin(0, -13, 0, 0).Padding(0, 13, 0, 0).Children(func() {
-			if a.sidebarMode == "documents" {
-				a.viewDocuments(c)
-			} else {
-				a.viewOutline(c)
-			}
+		ui.ScrollView().Style(style.Grow(1), style.MinHeight(0), style.Margin(0, -13, 0, 0), style.Padding(0, 13, 0, 0)).Children(func() {
+			ui.Show(func() bool { return a.sidebarModeSig.Get() == "documents" }, func() {
+				a.viewDocuments()
+			}, func() {
+				a.viewOutline()
+			})
 		})
 	})
 }
@@ -277,33 +406,64 @@ func sidebarWidth(w, window float32) float32 {
 }
 
 // viewSidebarHandle 是侧栏右缘的拖动手柄：按住左右拖动改变宽度，双击恢复默认宽度。
-func (a *nativeApp) viewSidebarHandle(c *ui.Context, window float32) {
-	h := ui.Box(c.Key("sidebar-resize")).Width(sidebarHandleWidth).Shrink(0).FillHeight().Label("调整侧栏宽度").Cursor(ui.CursorResizeColumn).Center()
-	// 宽度按“按下时的宽度 + 指针相对按下点的位移”计算，不累加逐帧位移：
-	// 同一帧可能构建多轮，累加位移会被重复计入，宽度一路涨到上限。
-	_, _, pressed := h.Dragged()
-	px, _, _ := h.PointerPosition()
-	pointer := h.Bounds().X + px
-	if pressed {
-		if !a.sidebarDrag {
+func (a *nativeApp) viewSidebarHandle() {
+	c := ui.Current()
+	winSize := c.Size()
+	hovered := ui.NewSignal(false)
+	dragging := ui.NewSignal(false)
+	var handle ui.Element
+	handle = ui.Box().Key("sidebar-resize").Style(
+		style.Width(sidebarHandleWidth),
+		style.NoShrink(true),
+		style.Height(style.Fill),
+		style.Cursor(style.CursorResizeColumn),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+	).Label("调整侧栏宽度").Ref(&handle)
+	handle.OnHover(func(in bool) { hovered.Set(in) })
+	handle.OnPointer(func(ev ui.PointerEvent) {
+		window := winSize.Peek().Width
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			if ev.Clicks == 2 {
+				a.sidebarDrag = false
+				dragging.Set(false)
+				a.settings.SidebarWidth = sidebarDefaultWidth
+				a.persistSettings()
+				a.notify()
+				return
+			}
 			a.sidebarDrag = true
-			a.sidebarFrom, a.sidebarStart = pointer, sidebarWidth(a.settings.SidebarWidth, window)
+			dragging.Set(true)
+			a.sidebarFrom = ev.Window.X
+			a.sidebarStart = sidebarWidth(a.settings.SidebarWidth, window)
+		case ui.PointerMove:
+			if !a.sidebarDrag {
+				return
+			}
+			next := sidebarWidth(a.sidebarStart+ev.Window.X-a.sidebarFrom, window)
+			if next != a.settings.SidebarWidth {
+				a.settings.SidebarWidth = next
+				a.sidebarWidthSig.Set(next)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if a.sidebarDrag {
+				a.sidebarDrag = false
+				dragging.Set(false)
+				a.persistSettings()
+				a.notify()
+			}
 		}
-		a.settings.SidebarWidth = sidebarWidth(a.sidebarStart+pointer-a.sidebarFrom, window)
-	} else if a.sidebarDrag {
-		a.sidebarDrag = false
-		a.persistSettings()
-	}
-	if h.DoubleClicked() {
-		a.settings.SidebarWidth = sidebarDefaultWidth
-		a.persistSettings()
-	}
+	})
 	// 悬停或拖动时在空隙中间显出一道弱墨色短条，提示这里可以拖。
-	if pressed || h.Hovered() {
-		h.Children(func() {
-			ui.Box(c).Size(2, 36).Radius(1).Background(c.Theme().TextMuted.Alpha(.35))
+	handle.Children(func() {
+		ui.Show(func() bool { return dragging.Get() || hovered.Get() }, func() {
+			ui.Box().Style(style.Width(2), style.Height(36), style.Radius(1), style.Background(style.Palette.TextMuted.Alpha(.35)))
 		})
-	}
+	})
 }
 
 type nativeHeading struct {
@@ -455,7 +615,7 @@ func nativeOutlineRailGeometry(r ui.Rect, first, last bool) nativeOutlineRail {
 	return g
 }
 
-func nativeDrawOutlineRail(p *ui.Painter, r ui.Rect, first, last, active bool, muted, accent ui.Color) {
+func nativeDrawOutlineRail(p *ui.Painter, r ui.Rect, first, last, active bool, muted, accent style.Color) {
 	g := nativeOutlineRailGeometry(r, first, last)
 	if g.bottom > g.top {
 		p.Line(g.railX, g.top, g.railX, g.bottom, 1, muted.Alpha(.2))
@@ -465,128 +625,167 @@ func nativeDrawOutlineRail(p *ui.Painter, r ui.Rect, first, last, active bool, m
 	}
 }
 
-func nativeEmptyOutline(c *ui.Context) {
-	ui.Column(c).FillWidth().Padding(28, 0, 8, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ink := c.Theme().TextMuted
-		ui.Box(c).Size(36, 36).Shrink(0).Radius(10).Background(c.Theme().Surface).Center().Label("大纲空状态图标").Children(func() {
-			ui.Icon(c, nativeIcons["list"]).Size(18, 18).TextColor(ink.Alpha(.55))
+func nativeEmptyOutline() {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(28, 0, 8, 0), style.Gap(10), style.Align(style.Center)).Children(func() {
+		ink := style.Palette.TextMuted
+		ui.Box().Style(style.Width(36), style.Height(36), style.NoShrink(true), style.Radius(10), style.Background(style.Palette.Surface), style.Align(style.Center), style.Justify(style.Center)).Label("大纲空状态图标").Children(func() {
+			ui.Icon(nativeIcons["list"]).Style(style.Width(18), style.Height(18), style.TextColor(ink.Alpha(.55)))
 		})
-		ui.Text(c, "文档中的标题会显示在这里").FontSize(scaled(c, 11)).TextColor(ink).TextAlign(ui.Center).FillWidth()
+		ui.Text("文档中的标题会显示在这里").Style(style.FontSize(scaledNum(11)), style.TextColor(ink), style.TextAlign(style.Center), style.Width(style.Fill))
 	})
 }
 
-func (a *nativeApp) viewOutline(c *ui.Context) {
-	ui.Text(c, "当前文档").FontSize(scaled(c, 10)).TextColor(c.Theme().TextMuted).LetterSpacing(1.2).Padding(8, 4, 8, 4)
-	tab := a.active()
-	if tab == nil || tab.editor == nil {
-		return
-	}
-	markdown := tab.editor.Markdown()
-	isSource := sourceMode(tab)
-	if markdown != a.outlineMarkdown || isSource != a.outlineSource || a.outlineHeadings == nil {
-		a.outlineMarkdown, a.outlineSource = markdown, isSource
-		if isSource {
-			a.outlineHeadings = nativeSourceOutline(markdown)
-		} else {
-			a.outlineHeadings = nativeOutline(markdown)
+func (a *nativeApp) viewOutline() {
+	c := ui.Current()
+	ui.Text("当前文档").Style(style.FontSize(scaledNum(10)), style.TextColor(style.Palette.TextMuted), style.LetterSpacing(1.2), style.Padding(8, 4, 8, 4))
+	ui.Dynamic(func() {
+		_ = a.uiRev.Get()
+		_ = a.editorKeySig.Get()
+		a.watchActiveEditorRev()
+		theme := c.Theme()
+		tab := a.active()
+		if tab == nil || tab.editor == nil {
+			return
 		}
-	}
-	headings := a.outlineHeadings
-	start, _ := tab.editor.Selection()
-	active := -1
-	for i, h := range headings {
-		if h.at <= start {
-			active = i
+		markdown := tab.editor.Markdown()
+		isSource := sourceMode(tab)
+		if markdown != a.outlineMarkdown || isSource != a.outlineSource || a.outlineHeadings == nil {
+			a.outlineMarkdown, a.outlineSource = markdown, isSource
+			if isSource {
+				a.outlineHeadings = nativeSourceOutline(markdown)
+			} else {
+				a.outlineHeadings = nativeOutline(markdown)
+			}
 		}
-	}
-	for i, h := range headings {
-		muted, accent := c.Theme().TextMuted, c.Theme().Accent
-		ui.Box(c.Key(fmt.Sprintf("heading:%d", h.at))).FillWidth().DrawOver(func(p *ui.Painter, r ui.Rect) {
-			nativeDrawOutlineRail(p, r, i == 0, i == len(headings)-1, i == active, muted, accent)
-		}).Children(func() {
-			indent := nativeOutlineIndent(h.level)
-			textColor := muted
-			fontSize := float32(12)
-			weight := 400
-			switch {
-			case h.level == 1:
-				fontSize = 12.5
-				weight = 500
-				textColor = c.Theme().Text.Mix(muted, .2)
-			case h.level >= 3:
-				fontSize = 11.5
-				textColor = muted.Alpha(.9)
+		headings := a.outlineHeadings
+		start, _ := tab.editor.Selection()
+		active := -1
+		for i, h := range headings {
+			if h.at <= start {
+				active = i
 			}
-			b := ui.ButtonBase(c).FillWidth().Height(scaled(c, nativeOutlineRowHeight)).Margin(0, 0, nativeOutlineGap, 0).Padding(6, 8, 6, indent).Radius(8).Justify(ui.Start).Label("大纲：" + h.text).TextColor(textColor).Cursor(ui.CursorPointer)
-			if i == active {
-				b.Background(accent.Alpha(.08)).TextColor(c.Theme().Text).FontWeight(600)
-			} else if b.Hovered() {
-				b.Background(c.Theme().Surface)
-			} else if weight != 400 {
-				b.FontWeight(weight)
-			}
-			b.Children(func() {
-				ui.Text(c, h.text).FontSize(scaled(c, fontSize)).SingleLine().Grow(1).MinWidth(0)
+		}
+		for i, h := range headings {
+			idx, heading := i, h
+			mutedColor, accentColor := theme.TextMuted, theme.Accent
+			ui.Box().Key(fmt.Sprintf("heading:%d", heading.at)).Style(style.Width(style.Fill)).DrawOver(func(p *ui.Painter, r ui.Rect) {
+				nativeDrawOutlineRail(p, r, idx == 0, idx == len(headings)-1, idx == active, mutedColor, accentColor)
+			}).Children(func() {
+				indent := nativeOutlineIndent(heading.level)
+				textColor := style.Palette.TextMuted
+				fontSize := float32(12)
+				weight := 400
+				switch {
+				case heading.level == 1:
+					fontSize = 12.5
+					weight = 500
+					textColor = theme.Text.Mix(theme.TextMuted, .2)
+				case heading.level >= 3:
+					fontSize = 11.5
+					textColor = style.Palette.TextMuted.Alpha(.9)
+				}
+				attrs := []style.Attr{
+					style.Width(style.Fill),
+					style.Height(scaledPx(nativeOutlineRowHeight)),
+					style.Margin(0, 0, nativeOutlineGap, 0),
+					style.Padding(6, 8, 6, indent),
+					style.Radius(8),
+					style.Justify(style.Start),
+					style.TextColor(textColor),
+					style.Cursor(style.CursorPointer),
+				}
+				if idx == active {
+					attrs = append(attrs, style.Background(style.Palette.Accent.Alpha(.08)), style.TextColor(style.Palette.Text), style.FontWeight(600))
+				} else {
+					attrs = append(attrs, style.Hover(style.Background(style.Palette.Surface)))
+					if weight != 400 {
+						attrs = append(attrs, style.FontWeight(weight))
+					}
+				}
+				b := ui.ButtonBase().Style(attrs...).Label("大纲：" + heading.text)
+				b.Children(func() {
+					ui.Text(heading.text).Style(style.FontSize(scaledNum(fontSize)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				})
+				b.OnClick(func() {
+					tab.editor.SetSelection(heading.at, heading.at)
+					a.notify()
+				})
 			})
-			if b.Clicked() {
-				tab.editor.SetSelection(h.at, h.at)
-			}
-		})
-	}
-	if len(headings) == 0 {
-		nativeEmptyOutline(c)
-	}
-}
-func (a *nativeApp) viewDocuments(c *ui.Context) {
-	ui.SearchField(c, &a.navQuery).Label("筛选 Markdown 文件").Placeholder("筛选 Markdown…").Height(scaled(c, 30)).FillWidth().FontSize(scaled(c, 12)).Radius(10)
-	// 工作区标题：左侧是带底色的文件夹图块，名称用主文字加粗，和下面的文件列表左缘对齐。
-	ui.Row(c).Height(scaled(c, 36)).Margin(6, 0, 2, 0).Gap(2).AlignItems(ui.Center).Children(func() {
-		name := a.folderName
-		if name == "" {
-			name = "打开文件夹…"
 		}
-		b := ui.ButtonBase(c).Grow(1).MinWidth(0).Height(scaled(c, 36)).Radius(10).Padding(0, 8, 0, 4).Justify(ui.Start).Gap(9).Label(name).Cursor(ui.CursorPointer)
-		if b.Hovered() {
-			b.Background(c.Theme().Surface)
+		if len(headings) == 0 {
+			nativeEmptyOutline()
 		}
-		b.Children(func() {
-			tile := scaled(c, 26)
-			ui.Box(c).Size(tile, tile).Shrink(0).Radius(8).Background(nativeColors(c.Theme().Dark).switchBG).Center().TextColor(c.Theme().TextMuted).Children(func() {
-				ui.Icon(c, nativeIcons["folder"]).Size(scaled(c, 14), scaled(c, 14))
-			})
-			ink := c.Theme().Text
-			if a.folderName == "" {
-				ink = c.Theme().TextMuted
-			}
-			ui.Text(c, name).FontSize(scaled(c, 13)).FontWeight(600).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
-		})
-		if b.Clicked() {
-			a.command("folder")
-		}
-		nativeIconButton(c, "ellipsis", "文档导航操作").Menu(func(m *ui.Menu) {
-			if m.Item("打开文件…").Chosen() {
-				a.command("open")
-			}
-			if m.Item("打开文件夹…").Chosen() {
-				a.command("folder")
-			}
-			m.Separator()
-			if m.Item("在工作区新建文档…").Disabled(a.folderName == "").Chosen() {
-				a.command("new-file")
-			}
-			if m.Item("在工作区新建文件夹…").Disabled(a.folderName == "").Chosen() {
-				a.command("new-folder")
-			}
-			if m.Item("刷新").Chosen() {
-				a.reloadNavigation()
-			}
-		})
 	})
-	var matched map[string]bool
-	if q := strings.TrimSpace(a.navQuery); q != "" {
-		matched = a.matchedTreePaths(strings.ToLower(q))
-	}
-	a.viewTree(c, a.tree, 0, matched)
+}
+
+func (a *nativeApp) viewDocuments() {
+	c := ui.Current()
+	ui.SearchField(a.navQuerySig).
+		Placeholder("筛选 Markdown…").
+		OnChange(func() {
+			a.navQuery = a.navQuerySig.Peek()
+		}).
+		Label("筛选 Markdown 文件").
+		Style(style.Height(scaledPx(30)), style.Width(style.Fill), style.FontSize(scaledNum(12)), style.Radius(10))
+	ui.Dynamic(func() {
+		_ = a.uiRev.Get()
+		query := a.navQuerySig.Get()
+		a.navQuery = query
+		dark := c.Theme().Dark
+		// 工作区标题：左侧是带底色的文件夹图块，名称用主文字加粗，和下面的文件列表左缘对齐。
+		ui.Row().Style(style.Height(scaledPx(36)), style.Margin(6, 0, 2, 0), style.Gap(2), style.Align(style.Center)).Children(func() {
+			name := a.folderName
+			if name == "" {
+				name = "打开文件夹…"
+			}
+			b := ui.ButtonBase().Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Height(scaledPx(36)),
+				style.Radius(10),
+				style.Padding(0, 8, 0, 4),
+				style.Justify(style.Start),
+				style.Gap(9),
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.Surface)),
+			).Label(name)
+			b.Children(func() {
+				ui.Box().Style(
+					style.Width(scaledPx(26)),
+					style.Height(scaledPx(26)),
+					style.NoShrink(true),
+					style.Radius(8),
+					style.Background(nativeColors(dark).switchBG),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.TextColor(style.Palette.TextMuted),
+				).Children(func() {
+					ui.Icon(nativeIcons["folder"]).Style(style.Width(scaledPx(14)), style.Height(scaledPx(14)))
+				})
+				ink := style.Palette.Text
+				if a.folderName == "" {
+					ink = style.Palette.TextMuted
+				}
+				ui.Text(name).Style(style.FontSize(scaledNum(13)), style.FontWeight(600), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			})
+			b.OnClick(func() {
+				a.command("folder")
+			})
+			nativeIconButton("ellipsis", "文档导航操作").Menu(func(m *ui.Menu) {
+				m.Item("打开文件…").OnClick(func() { a.command("open") })
+				m.Item("打开文件夹…").OnClick(func() { a.command("folder") })
+				m.Separator()
+				m.Item("在工作区新建文档…").Disabled(a.folderName == "").OnClick(func() { a.command("new-file") })
+				m.Item("在工作区新建文件夹…").Disabled(a.folderName == "").OnClick(func() { a.command("new-folder") })
+				m.Item("刷新").OnClick(func() { a.reloadNavigation() })
+			})
+		})
+		var matched map[string]bool
+		if q := strings.TrimSpace(query); q != "" {
+			matched = a.matchedTreePaths(strings.ToLower(q))
+		}
+		a.viewTree(a.tree, 0, matched)
+	})
 }
 
 // matchedTreePaths 缓存 (treeGen, 树切片, lowerQuery) 对应的过滤结果，避免每帧重复递归与转小写。
@@ -624,29 +823,37 @@ func collectTreeMatches(nodes []workspace.Node, lowerQuery string, out map[strin
 	return any
 }
 
-func nativeNavigationItem(c *ui.Context, name string, inset float32) ui.Element {
-	b := ui.ButtonBase(c).FillWidth().Height(scaled(c, 32)).Radius(10).Padding(4, 8, 4, inset).Justify(ui.Start).Gap(6).Label(name).TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer)
-	if b.Hovered() {
-		b.Background(c.Theme().Surface)
-	}
+func nativeNavigationItem(name string, inset float32) ui.Element {
+	b := ui.ButtonBase().Style(
+		style.Width(style.Fill),
+		style.Height(scaledPx(32)),
+		style.Radius(10),
+		style.Padding(4, 8, 4, inset),
+		style.Justify(style.Start),
+		style.Gap(6),
+		style.TextColor(style.Palette.TextMuted),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(style.Palette.Surface)),
+	).Label(name)
 	b.Children(func() {
-		ui.Icon(c, nativeIcons["file-text"]).Size(scaled(c, 14), scaled(c, 14)).Shrink(0)
-		ui.Text(c, name).FontSize(scaled(c, 13)).SingleLine().Grow(1).MinWidth(0)
+		ui.Icon(nativeIcons["file-text"]).Style(style.Width(scaledPx(14)), style.Height(scaledPx(14)), style.NoShrink(true))
+		ui.Text(name).Style(style.FontSize(scaledNum(13)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 	})
 	return b
 }
-func (a *nativeApp) viewTree(c *ui.Context, nodes []workspace.Node, depth int, matched map[string]bool) {
+
+func (a *nativeApp) viewTree(nodes []workspace.Node, depth int, matched map[string]bool) {
 	filtering := matched != nil
 	for _, node := range nodes {
 		current := node
 		if filtering && !matched[current.Path] {
 			continue
 		}
-		ui.Box(c.Key("tree:" + current.Path)).FillWidth().Children(func() {
+		ui.Box().Key("tree:" + current.Path).Style(style.Width(style.Fill)).Children(func() {
 			if !current.Directory {
-				if nativeNavigationItem(c, current.Name, float32(8+depth*12)).ContextMenu(a.treeMenu(current)).Clicked() {
+				nativeNavigationItem(current.Name, float32(8+depth*12)).ContextMenu(a.treeMenu(current)).OnClick(func() {
 					a.openWorkspace(current.Path)
-				}
+				})
 				return
 			}
 			open := filtering || a.openDirs[current.Path]
@@ -654,40 +861,56 @@ func (a *nativeApp) viewTree(c *ui.Context, nodes []workspace.Node, depth int, m
 			if open {
 				icon = "chevron-down"
 			}
-			b := ui.ButtonBase(c).FillWidth().Height(scaled(c, 32)).Radius(10).Padding(4, 8, 4, float32(8+depth*12)).Justify(ui.Start).Gap(6).Label(current.Name).TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer)
-			if b.Hovered() {
-				b.Background(c.Theme().Surface)
-			}
+			b := ui.ButtonBase().Style(
+				style.Width(style.Fill),
+				style.Height(scaledPx(32)),
+				style.Radius(10),
+				style.Padding(4, 8, 4, float32(8+depth*12)),
+				style.Justify(style.Start),
+				style.Gap(6),
+				style.TextColor(style.Palette.TextMuted),
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.Surface)),
+			).Label(current.Name)
 			b.Children(func() {
-				ui.Icon(c, nativeIcons[icon]).Size(scaled(c, 12), scaled(c, 12)).Shrink(0)
-				ui.Icon(c, nativeIcons["folder"]).Size(scaled(c, 14), scaled(c, 14)).Shrink(0)
-				ui.Text(c, current.Name).FontSize(scaled(c, 13)).SingleLine().Grow(1).MinWidth(0)
+				ui.Icon(nativeIcons[icon]).Style(style.Width(scaledPx(12)), style.Height(scaledPx(12)), style.NoShrink(true))
+				ui.Icon(nativeIcons["folder"]).Style(style.Width(scaledPx(14)), style.Height(scaledPx(14)), style.NoShrink(true))
+				ui.Text(current.Name).Style(style.FontSize(scaledNum(13)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			})
 			b.ContextMenu(a.treeMenu(current))
-			if b.Clicked() {
+			b.OnClick(func() {
 				a.openDirs[current.Path] = !a.openDirs[current.Path]
-			}
+				a.notify()
+			})
 			if open {
-				a.viewTree(c, current.Children, depth+1, matched)
+				a.viewTree(current.Children, depth+1, matched)
 			}
 		})
 	}
 }
-func (a *nativeApp) viewEditor(c *ui.Context) {
-	ui.Column(c).Fill().MinWidth(0).Children(func() {
-		if a.findOn {
-			a.viewFind(c)
-		}
-		tab := a.active()
-		if tab == nil || tab.editor == nil {
-			ui.Text(c, "没有打开的文档").Padding(24)
-		} else {
-			ui.Box(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-				tab.editor.View(c)
-				a.viewFormatBar(c, tab.editor)
+
+func (a *nativeApp) viewEditor() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
+		ui.Show(a.findOnSig, func() {
+			a.viewFind()
+		})
+		ui.DynamicOn(a.editorKeySig.Get, func(key nativeEditorKey) {
+			if key.ed == nil {
+				ui.Text("没有打开的文档").Style(style.Padding(24))
+				return
+			}
+			ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+				key.ed.View()
+				ui.Dynamic(func() {
+					_ = a.uiRev.Get()
+					if rev, ok := key.ed.(interface{ Revision() uint64 }); ok {
+						_ = rev.Revision()
+					}
+					a.viewFormatBar(key.ed)
+				})
 			})
-		}
-		a.viewStatus(c)
+		})
+		a.viewStatus()
 	})
 }
 
@@ -705,7 +928,8 @@ var nativeFormatBar = []struct{ id, label, icon string }{
 }
 
 // viewFormatBar 只在选中文字后浮出，贴在选区上方；放不下时落到选区下方。
-func (a *nativeApp) viewFormatBar(c *ui.Context, editor documentEditor) {
+func (a *nativeApp) viewFormatBar(editor documentEditor) {
+	c := ui.Current()
 	if a.reading {
 		return
 	}
@@ -724,55 +948,87 @@ func (a *nativeApp) viewFormatBar(c *ui.Context, editor documentEditor) {
 		top = y + lineH + 6
 	}
 	// 浮动工具栏靠阴影与纸面分开，不描边。
-	bg, shadow := c.Theme().Background, ui.Hex("#7052392e")
+	bg, shadow := style.Palette.Background, style.Hex("#7052392e")
 	if c.Theme().Dark {
-		bg, shadow = ui.Hex("#35322f"), ui.Hex("#00000066")
+		bg, shadow = style.Hex("#35322f"), style.Hex("#00000066")
 	}
-	bar := ui.Row(c).Absolute().Left(left).Top(top).Padding(6, 8).Gap(2).AlignItems(ui.Center).Radius(9).Background(bg).Shadow(0, 4, 16, 0, shadow).Label("格式工具栏")
+	bar := ui.Row().Style(
+		style.Position(style.Absolute),
+		style.Left(left),
+		style.Top(top),
+		style.Padding(6, 8),
+		style.Gap(2),
+		style.Align(style.Center),
+		style.Radius(9),
+		style.Background(bg),
+		style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: shadow}),
+	).Label("格式工具栏")
 	bar.Children(func() {
 		for _, item := range nativeFormatBar {
-			if nativeIconButton(c, item.icon, item.label).Size(32, 32).Clicked() {
-				a.command(item.id)
+			id := item.id
+			nativeIconButton(item.icon, item.label).Style(style.Width(32), style.Height(32)).OnClick(func() {
+				a.command(id)
 				// 点按钮会带走键盘焦点，格式生效后交还给正文。
 				if f, ok := editor.(interface{ Focus() }); ok {
 					f.Focus()
 				}
-			}
+			})
 		}
 	})
 }
-func (a *nativeApp) viewFind(c *ui.Context) {
-	ui.Row(c).Padding(4, 12).Gap(6).AlignItems(ui.Center).Background(c.Theme().Surface).Children(func() {
-		field := ui.SearchField(c, &a.findQuery).Label("查找").Height(scaled(c, 30)).Grow(1).MinWidth(0)
-		if field.Changed() || field.Submitted() {
+
+func (a *nativeApp) viewFind() {
+	ui.Row().Style(style.Padding(4, 12), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Surface)).Children(func() {
+		ui.SearchField(a.findQuerySig).
+			OnChange(func() {
+				a.findQuery = a.findQuerySig.Peek()
+				a.runFind()
+			}).
+			OnSubmit(func() {
+				a.findQuery = a.findQuerySig.Peek()
+				a.runFind()
+			}).
+			Label("查找").
+			Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0))
+		nativeIconButton("chevron-down", "下一个").OnClick(func() {
+			a.findQuery = a.findQuerySig.Peek()
 			a.runFind()
-		}
-		if nativeIconButton(c, "chevron-down", "下一个").Clicked() {
-			a.runFind()
-		}
+		})
 		// 替换框是文本输入，保持文本光标；阅读模式下不能替换，也不暗示可点击。
-		replaceField := ui.TextInput(c, &a.replaceText).Label("替换为").Placeholder("替换为").Height(scaled(c, 30)).Grow(1).MinWidth(0)
+		replaceField := ui.TextInput(a.replaceTextSig).
+			Placeholder("替换为").
+			OnChange(func() { a.replaceText = a.replaceTextSig.Peek() }).
+			Label("替换为").
+			Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0))
 		if a.findFocusReplace {
 			replaceField.AutoFocus()
 			a.findFocusReplace = false
 		}
 		replace := func(label string, all bool) {
-			button := nativeTextButton(c, label)
-			if a.reading {
-				button.Cursor(ui.CursorDefault).Disabled(true).Opacity(.45)
-			}
-			if button.Clicked() {
+			button := nativeTextButton(label).
+				Disabled(func() bool { _ = a.uiRev.Get(); return a.reading }).
+				Style(style.Dynamic(func() style.Attr {
+					_ = a.uiRev.Get()
+					if !a.reading {
+						return style.Attr{}
+					}
+					return style.Of(style.Cursor(style.CursorDefault), style.Opacity(.45))
+				}))
+			button.OnClick(func() {
+				a.findQuery = a.findQuerySig.Peek()
+				a.replaceText = a.replaceTextSig.Peek()
 				a.runReplace(all)
-			}
+			})
 		}
 		replace("替换", false)
 		replace("全部替换", true)
-		if a.findNote != "" {
-			ui.Text(c, a.findNote).FontSize(scaled(c, 11)).TextColor(c.Theme().TextMuted)
-		}
-		if nativeIconButton(c, "x", "关闭查找").Clicked() {
+		ui.Show(func() bool { _ = a.uiRev.Get(); return a.findNote != "" }, func() {
+			ui.Text(func() string { _ = a.uiRev.Get(); return a.findNote }).Style(style.FontSize(scaledNum(11)), style.TextColor(style.Palette.TextMuted))
+		})
+		nativeIconButton("x", "关闭查找").OnClick(func() {
 			a.findOn = false
-		}
+			a.notify()
+		})
 	})
 }
 
@@ -801,58 +1057,71 @@ func nativeWordCount(markdown string) int {
 	}
 	return count
 }
-func (a *nativeApp) viewStatus(c *ui.Context) {
-	tab := a.active()
-	count := 0
-	status := "就绪"
-	if tab != nil && tab.editor != nil {
-		// 字数随原文缓存，避免每帧重新扫描整篇文档。
-		if markdown := tab.editor.Markdown(); markdown != a.statsMarkdown || a.statsWords < 0 {
-			a.statsMarkdown, a.statsWords = markdown, nativeWordCount(markdown)
-		}
-		count = a.statsWords
-		doc, _ := a.document(tab.id)
-		status = "已保存"
-		if doc.Path == "" {
-			status = "未保存"
-		}
-		if doc.Dirty || a.pendingEdit(tab) {
-			status = "未保存"
-		}
-		if a.saving[tab.id] {
-			status = "正在保存…"
-		}
-		if a.conflicts[tab.id] {
-			status = "文件冲突，请另存为"
-		}
-	}
-	ui.Row(c).Height(scaled(c, 34)).Padding(0, 24).Gap(12).AlignItems(ui.Center).FontSize(scaled(c, 11)).TextColor(c.Theme().TextMuted).Label("状态栏").Children(func() {
-		ui.Row(c).Gap(16).Children(func() { ui.Textf(c, "%d 字", count); ui.Textf(c, "%d 分钟阅读", max(1, (count+299)/300)) })
-		ui.Spacer(c)
-		ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, status)
-			ui.Text(c, "UTF-8")
-			// 按钮文字只反映源码切换的方向，阅读状态单独标注，两者可以同时成立。
-			mode, other := "• 原位编辑", "源码"
-			if sourceMode(tab) {
-				mode, other = "• 源码模式", "原位"
+func (a *nativeApp) viewStatus() {
+	ui.Dynamic(func() {
+		_ = a.uiRev.Get()
+		_ = a.editorKeySig.Get()
+		a.watchActiveEditorRev()
+		tab := a.active()
+		count := 0
+		status := "就绪"
+		if tab != nil && tab.editor != nil {
+			// 字数随原文缓存，避免每次重新扫描整篇文档。
+			if markdown := tab.editor.Markdown(); markdown != a.statsMarkdown || a.statsWords < 0 {
+				a.statsMarkdown, a.statsWords = markdown, nativeWordCount(markdown)
 			}
-			if a.reading {
+			count = a.statsWords
+			doc, _ := a.document(tab.id)
+			status = "已保存"
+			if doc.Path == "" {
+				status = "未保存"
+			}
+			if doc.Dirty || a.pendingEdit(tab) {
+				status = "未保存"
+			}
+			if a.saving[tab.id] {
+				status = "正在保存…"
+			}
+			if a.conflicts[tab.id] {
+				status = "文件冲突，请另存为"
+			}
+		}
+		ui.Row().Style(style.Height(scaledPx(34)), style.Padding(0, 24), style.Gap(12), style.Align(style.Center), style.FontSize(scaledNum(11)), style.TextColor(style.Palette.TextMuted)).Label("状态栏").Children(func() {
+			ui.Row().Style(style.Gap(16)).Children(func() {
+				ui.Text(fmt.Sprintf("%d 字", count))
+				ui.Text(fmt.Sprintf("%d 分钟阅读", max(1, (count+299)/300)))
+			})
+			ui.Spacer()
+			ui.Row().Style(style.Gap(16), style.Align(style.Center)).Children(func() {
+				ui.Text(status)
+				ui.Text("UTF-8")
+				// 按钮文字只反映源码切换的方向，阅读状态单独标注，两者可以同时成立。
+				mode, other := "• 原位编辑", "源码"
 				if sourceMode(tab) {
-					mode = "• 源码只读"
-				} else {
-					mode = "• 阅读模式"
+					mode, other = "• 源码模式", "原位"
 				}
-			}
-			ui.Text(c, mode)
-			toggle := ui.ButtonBase(c).Height(scaled(c, 22)).Padding(0, 6).Radius(6).Label("切换原位编辑与源码").Cursor(ui.CursorPointer)
-			if toggle.Hovered() {
-				toggle.Background(c.Theme().Surface)
-			}
-			toggle.Children(func() { ui.Text(c, other).FontSize(scaled(c, 11)).FontWeight(500).TextColor(c.Theme().Accent) })
-			if toggle.Clicked() {
-				a.command("source")
-			}
+				if a.reading {
+					if sourceMode(tab) {
+						mode = "• 源码只读"
+					} else {
+						mode = "• 阅读模式"
+					}
+				}
+				ui.Text(mode)
+				toggle := ui.ButtonBase().Style(
+					style.Height(scaledPx(22)),
+					style.Padding(0, 6),
+					style.Radius(6),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(style.Palette.Surface)),
+				).Label("切换原位编辑与源码")
+				toggle.Children(func() {
+					ui.Text(other).Style(style.FontSize(scaledNum(11)), style.FontWeight(500), style.TextColor(style.Palette.Accent))
+				})
+				toggle.OnClick(func() {
+					a.command("source")
+				})
+			})
 		})
 	})
 }

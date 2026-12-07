@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/nativeeditor"
 )
@@ -40,7 +42,7 @@ func useStyledEditors(t *testing.T) {
 }
 
 func TestSettingsValidationFallsBackPerField(t *testing.T) {
-	bad := nativeSettings{Font: "comic", FontSize: 99, LineHeight: 9, ReadingWidth: "huge", Theme: "neon", FocusMode: true}
+	bad := nativeSettings{Font: `bad"font`, FontSize: 99, LineHeight: 9, ReadingWidth: "huge", Theme: "neon", FocusMode: true}
 	bad.Shortcuts = defaultNativeShortcuts()
 	bad.Shortcuts.Save = "s" // 没有修饰键
 	got := bad.normalized()
@@ -218,9 +220,10 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
 		app.settings.Theme = theme
 		for _, size := range [][2]int{{1100, 760}, {660, 620}, {500, 620}} {
-			view := ui.NewTester(app.View, size[0], size[1])
+			view := ui.NewTester(app.View, float32(size[0]), float32(size[1]))
 			for _, tab := range settingsTabs {
 				app.settingsSection = tab.id
+				app.notify()
 				view.Frame()
 				if !view.HasText(tab.intro) {
 					t.Fatalf("%s %v：“%s”页没有渲染", theme, size, tab.label)
@@ -231,6 +234,7 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	app.settings.Theme = "light"
 	view := ui.NewTester(app.View, 1100, 760)
 	app.settingsSection = "editor"
+	app.notify()
 	view.Frame()
 	var tops []float32
 	for _, tab := range settingsTabs {
@@ -249,7 +253,7 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	if !ok || side.X != 8 || side.Y != 8 || side.W != sidebarDefaultWidth-16 || side.H != 744 {
 		t.Fatalf("设置侧栏尺寸不符：%+v", side)
 	}
-	for _, text := range []string{"lmd", "排版与布局", "书写与保存", "个性化", "留一点空间，给书写。", "调整即时生效", "恢复默认设置"} {
+	for _, text := range []string{"lmd", "排版与布局", "书写与保存", "调整即时生效", "恢复默认设置"} {
 		if !view.HasText(text) {
 			t.Fatalf("编辑器页缺少 %q", text)
 		}
@@ -273,7 +277,8 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	if err := view.Click("选择正文字体"); err != nil {
 		t.Fatal(err)
 	}
-	if err := view.ChooseMenuItem("等宽"); err != nil {
+	view.Frame()
+	if err := view.Click("等宽"); err != nil {
 		t.Fatal(err)
 	}
 	view.Frame()
@@ -287,15 +292,15 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	if app.settings.Font != "mono" || app.settings.LineHeight != 1.8 {
 		t.Fatalf("下拉未改变设置：%+v", app.settings)
 	}
-	click("前往外观")
+	click("外观")
 	if app.settingsSection != "appearance" || !view.HasText("lmd 深色") {
-		t.Fatal("个性化入口应跳到外观页")
+		t.Fatal("侧栏入口应跳到外观页")
 	}
 	click("深色")
 	if app.settings.Theme != "dark" {
 		t.Fatalf("外观模式未切换：%s", app.settings.Theme)
 	}
-	view.SetSize(1100, 1000) // 快捷键列表较长，放大窗口让底部按钮进入可视区
+	view.Resize(1100, 1000) // 快捷键列表较长，放大窗口让底部按钮进入可视区
 	click("快捷键")
 	click("自定义快捷键…")
 	if !app.shortcutOpen || !view.HasText("快捷键设置") || !view.HasText("当前绑定：Mod-s") {
@@ -379,7 +384,7 @@ func TestSettingsThemePreviewSelection(t *testing.T) {
 
 // 同时检查文字对比度与交互状态，防止只覆盖主色而漏掉控件库的蓝色默认值。
 func TestNativeThemeSharedColorsAndContrast(t *testing.T) {
-	luminance := func(c ui.Color) float64 {
+	luminance := func(c style.Color) float64 {
 		value := func(v uint8) float64 {
 			x := float64(v) / 255
 			if x <= .04045 {
@@ -389,7 +394,7 @@ func TestNativeThemeSharedColorsAndContrast(t *testing.T) {
 		}
 		return .2126*value(c.R) + .7152*value(c.G) + .0722*value(c.B)
 	}
-	contrast := func(a, b ui.Color) float64 {
+	contrast := func(a, b style.Color) float64 {
 		x, y := luminance(a), luminance(b)
 		return (max(x, y) + .05) / (min(x, y) + .05)
 	}
@@ -401,17 +406,17 @@ func TestNativeThemeSharedColorsAndContrast(t *testing.T) {
 		if source.link != theme.Accent || source.mark != theme.TextMuted || source.math != theme.Text {
 			t.Fatalf("深色=%v：源码色未复用界面语义色", dark)
 		}
-		for _, color := range []ui.Color{theme.SurfaceHover, theme.SurfacePressed, theme.AccentHover, theme.AccentPressed, theme.Selection, theme.Focus} {
+		for _, color := range []style.Color{theme.SurfaceHover, theme.SurfacePressed, theme.AccentHover, theme.AccentPressed, theme.Selection, theme.Focus} {
 			if color.R < color.G || color.G < color.B {
 				t.Fatalf("深色=%v：交互状态残留冷色 %v", dark, color)
 			}
 		}
-		for _, background := range []ui.Color{theme.Accent, theme.AccentHover, theme.AccentPressed} {
+		for _, background := range []style.Color{theme.Accent, theme.AccentHover, theme.AccentPressed} {
 			if ratio := contrast(theme.AccentText, background); ratio < 4.5 {
 				t.Fatalf("深色=%v：主要按钮文字对比度不足：%.2f", dark, ratio)
 			}
 		}
-		for _, background := range []ui.Color{theme.Background, settings.fill, settings.fillStrong, settings.selected} {
+		for _, background := range []style.Color{theme.Background, settings.fill, settings.fillStrong, settings.selected} {
 			if ratio := contrast(theme.Text, background); ratio < 4.5 {
 				t.Fatalf("深色=%v：设置主文字对比度不足：%.2f", dark, ratio)
 			}
@@ -436,6 +441,7 @@ func TestSettingsSharesResizedSidebar(t *testing.T) {
 		t.Fatal("未找到主侧栏")
 	}
 	app.settingsOn = true
+	app.notify()
 	view.Frame()
 	settings, ok := view.Find("设置导航")
 	if !ok || settings.X != main.X || settings.W != main.W {
@@ -567,5 +573,85 @@ func TestSettingsPrebuiltOptionsAndCachedPalette(t *testing.T) {
 		if p1 != p2 || p1.quoteRule != nativeeditor.QuoteRule(nativeTheme(dark)) {
 			t.Fatalf("深色=%v：缓存调色板不一致", dark)
 		}
+	}
+}
+
+func TestNativeThemeSourceMapping(t *testing.T) {
+	cases := []struct {
+		theme string
+		want  mygo.ThemeSource
+	}{
+		{"light", mygo.ThemeLight},
+		{"dark", mygo.ThemeDark},
+		{"system", mygo.ThemeSystem},
+		{"", mygo.ThemeSystem},
+	}
+	for _, tc := range cases {
+		if got := nativeThemeSource(tc.theme); got != tc.want {
+			t.Fatalf("主题 %q 映射异常：got %q, want %q", tc.theme, got, tc.want)
+		}
+	}
+}
+
+func TestSettingsCustomFontSelectionAndSearch(t *testing.T) {
+	app, _ := newTestApp(t)
+	useStyledEditors(t)
+	app.adopt(app.files.Current(), "正文")
+	app.systemFonts = collectSystemFontNames([]ui.FontFamily{
+		{Name: "Newsreader", Registered: true},
+		{Name: ".AppleSystemUIFont"},
+		{Name: "@SimSun"},
+		{Name: "Georgia"},
+		{Name: "LXGW WenKai"},
+		{Name: "PingFang SC"},
+	})
+	for _, hidden := range []string{".AppleSystemUIFont", "@SimSun", "Newsreader"} {
+		for _, got := range app.systemFonts {
+			if got == hidden {
+				t.Fatalf("系统字体列表不应包含 %q：%v", hidden, app.systemFonts)
+			}
+		}
+	}
+	app.settingsOn = true
+	view := ui.NewTester(app.View, 1100, 760)
+
+	// 点击正文字体输入并筛选系统字体，回车后应即时应用到编辑器并带中文回退链。
+	if err := view.Click("选择正文字体"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	view.Type("wenkai")
+	view.Frame()
+	if !view.HasText("LXGW WenKai") || view.HasText("Georgia") {
+		t.Fatalf("搜索筛选结果异常：%v", view.Texts())
+	}
+	view.Key(0, ui.KeyEnter)
+	view.Frame()
+	if app.settings.Font != "LXGW WenKai" {
+		t.Fatalf("未能选择自定义系统字体：%q", app.settings.Font)
+	}
+	ed := app.active().editor.(*styledEditor)
+	if !strings.HasPrefix(ed.family, `"LXGW WenKai", `) || !strings.Contains(ed.family, `"PingFang SC"`) {
+		t.Fatalf("自定义字体未附带回退链：%q", ed.family)
+	}
+
+	// 打开候选列表时按 Escape 应只收起列表，不退出设置页。
+	if err := view.Click("选择正文字体"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	view.Key(0, ui.KeyEscape)
+	view.Frame()
+	if !app.settingsOn {
+		t.Fatal("字体下拉打开时按 Escape 不应直接关闭设置页")
+	}
+
+	// 恢复默认设置应把字体与显示文案还原为 Newsreader。
+	if err := view.Click("恢复默认设置"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if app.settings.Font != "newsreader" || app.fontLabelSig.Peek() != "Newsreader" {
+		t.Fatalf("恢复默认未重置字体：%q / %q", app.settings.Font, app.fontLabelSig.Peek())
 	}
 }

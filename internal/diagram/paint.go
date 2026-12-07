@@ -3,19 +3,20 @@ package diagram
 import (
 	"math"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Style 是绘制用的字体与颜色，由调用方按主题传入。留空的颜色取浅色纸面的默认值。
 type Style struct {
-	Font       ui.Font  // 节点与连线标签的字体
-	Text       ui.Color // 文字
-	NodeFill   ui.Color
-	NodeLine   ui.Color
-	Edge       ui.Color
-	LabelFill  ui.Color // 连线标签的底色，盖住连线；也当作图表所在纸面的颜色
-	GroupFill  ui.Color // subgraph 底色
-	GroupLine  ui.Color
+	Font       ui.Font         // 节点与连线标签的字体
+	Text       mygostyle.Color // 文字
+	NodeFill   mygostyle.Color
+	NodeLine   mygostyle.Color
+	Edge       mygostyle.Color
+	LabelFill  mygostyle.Color // 连线标签的底色，盖住连线；也当作图表所在纸面的颜色
+	GroupFill  mygostyle.Color // subgraph 底色
+	GroupLine  mygostyle.Color
 	Monochrome bool // 为真时饼图、备注与关键任务使用灰度高对比色板，适合黑白打印
 }
 
@@ -27,9 +28,9 @@ func (s Style) withDefaults() Style {
 	if s.Font.Family == "" {
 		s.Font.Family = "system-ui, sans-serif"
 	}
-	fill := func(c *ui.Color, hex string) {
-		if *c == (ui.Color{}) {
-			*c = ui.Hex(hex)
+	fill := func(c *mygostyle.Color, hex string) {
+		if *c == (mygostyle.Color{}) {
+			*c = mygostyle.Hex(hex)
 		}
 	}
 	fill(&s.Text, "#47423c")
@@ -102,7 +103,7 @@ type painterCanvas struct {
 
 func (pc *painterCanvas) group(string) func() { return func() {} }
 
-func (pc *painterCanvas) rect(x, y, w, h, radius float32, fill, stroke ui.Color, width float32, dashed bool) {
+func (pc *painterCanvas) rect(x, y, w, h, radius float32, fill, stroke mygostyle.Color, width float32, dashed bool) {
 	r := ui.Rect{X: x, Y: y, W: w, H: h}
 	if fill.A > 0 {
 		pc.p.Fill(r, fill, radius)
@@ -113,7 +114,7 @@ func (pc *painterCanvas) rect(x, y, w, h, radius float32, fill, stroke ui.Color,
 	if dashed {
 		pc.p.StrokeDashed(r, stroke, radius, width)
 	} else {
-		pc.p.Stroke(r, stroke, radius, width)
+		pc.p.Border(r, stroke, width, radius)
 	}
 }
 
@@ -134,7 +135,7 @@ func uiPath(o outline) *ui.Path {
 	return path
 }
 
-func (pc *painterCanvas) path(o outline, fill, stroke ui.Color, width float32, dashed bool) {
+func (pc *painterCanvas) path(o outline, fill, stroke mygostyle.Color, width float32, dashed bool) {
 	if len(o) == 0 {
 		return
 	}
@@ -187,7 +188,7 @@ const (
 	dashSpace  = 3.5
 )
 
-func (pc *painterCanvas) text(s string, x, baseline float32, anchor int8, c ui.Color, bold bool) {
+func (pc *painterCanvas) text(s string, x, baseline float32, anchor int8, c mygostyle.Color, bold bool) {
 	font := pc.l.font
 	if bold {
 		font = pc.l.bold

@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,7 @@ import (
 
 // documentEditor 是原生编辑器对桌面装配暴露的能力。真实类型由其他包实现。
 type documentEditor interface {
-	View(c *ui.Context)
+	View()
 	Markdown() string
 	Changed() bool
 	Undo()
@@ -38,7 +39,7 @@ type documentEditor interface {
 	Text() string
 	Selection() (start, end int)
 	SetSelection(start, end int)
-	HandleInput(c *ui.Context, ev ui.InputEvent) bool
+	HandleInput(ev ui.InputEvent) bool
 }
 
 // newDocumentEditor 创建始终排版的原生编辑器。正式文件接 nativeeditor，测试文件换成桩。
@@ -51,14 +52,14 @@ type nativeTab struct {
 
 // nativeSettings 是原生窗口的偏好设置，保存在本机配置目录。
 type nativeSettings struct {
-	Font         string          `json:"font"` // newsreader、serif、sans、mono
-	FontSize     float32         `json:"fontSize"`
-	LineHeight   float32         `json:"lineHeight"`
-	ReadingWidth string          `json:"readingWidth"` // narrow、comfort、wide
-	Theme        string          `json:"theme"`
-	AutoSave     bool            `json:"autoSave"`
-	FocusMode    bool            `json:"focusMode"`
-	Typewriter   bool            `json:"typewriter"`
+	Font         string             `json:"font"` // 预设（newsreader、serif、sans、mono）或本机系统字体名
+	FontSize     float32            `json:"fontSize"`
+	LineHeight   float32            `json:"lineHeight"`
+	ReadingWidth string             `json:"readingWidth"` // narrow、comfort、wide
+	Theme        string             `json:"theme"`
+	AutoSave     bool               `json:"autoSave"`
+	FocusMode    bool               `json:"focusMode"`
+	Typewriter   bool               `json:"typewriter"`
 	SidebarWidth float32            `json:"sidebarWidth"` // 侧栏宽度，含四周外边距
 	Export       exporttheme.Config `json:"export"`
 	Shortcuts    nativeShortcuts    `json:"shortcuts"`
@@ -68,7 +69,7 @@ func defaultNativeSettings() nativeSettings {
 	return nativeSettings{Font: "newsreader", FontSize: 16, LineHeight: 1.4, ReadingWidth: "comfort", Theme: "system", AutoSave: true, SidebarWidth: sidebarDefaultWidth, Export: exporttheme.DefaultConfig(), Shortcuts: defaultNativeShortcuts()}
 }
 
-// editorFonts 是四种正文字体的回退列表；空串表示编辑器内置的默认列表。
+// editorFonts 是四种内置正文字体预设的回退列表；空串表示编辑器内置的默认列表。
 var editorFonts = map[string]string{
 	"newsreader": "",
 	"serif":      `"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", Georgia, serif`,
@@ -76,12 +77,121 @@ var editorFonts = map[string]string{
 	"mono":       `"Geist Mono", "SFMono-Regular", "Consolas", monospace`,
 }
 
+// customFontFallback 为用户选择的自定义系统字体补齐中文与系统回退链，避免纯英文字体缺字。
+const customFontFallback = `"Songti SC", "STSong", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif`
+
+// listSystemFonts 是枚举本机字体的入口，默认走 MyGo，测试可替换为固定列表。
+var listSystemFonts = ui.FontFamilies
+
+func validCustomFont(name string) bool {
+	if name == "" || len(name) > 128 || strings.TrimSpace(name) != name {
+		return false
+	}
+	if name[0] == '.' || name[0] == '@' {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(`"',;{}\`, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveEditorFont(font string) string {
+	if family, ok := editorFonts[font]; ok {
+		return family
+	}
+	if validCustomFont(font) {
+		return `"` + font + `", ` + customFontFallback
+	}
+	return ""
+}
+
+func fontDisplayLabel(font string) string {
+	for i, id := range settingsFontIDs {
+		if id == font {
+			return settingsFontLabels[i]
+		}
+	}
+	if validCustomFont(font) {
+		return font
+	}
+	return settingsFontLabels[0]
+}
+
+func fontIDForLabel(label string) string {
+	name := strings.TrimSpace(label)
+	for i, preset := range settingsFontLabels {
+		if strings.EqualFold(name, preset) {
+			return settingsFontIDs[i]
+		}
+	}
+	if _, ok := editorFonts[name]; ok {
+		return name
+	}
+	if validCustomFont(name) {
+		return name
+	}
+	return ""
+}
+
+func collectSystemFontNames(families []ui.FontFamily) []string {
+	seen := map[string]bool{}
+	for _, preset := range settingsFontLabels {
+		seen[strings.ToLower(preset)] = true
+	}
+	for id := range editorFonts {
+		seen[strings.ToLower(id)] = true
+	}
+	var out []string
+	for _, f := range families {
+		name := strings.TrimSpace(f.Name)
+		if !validCustomFont(name) {
+			continue
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+func buildFontOptions(current string, systemFonts []string) []string {
+	out := make([]string, 0, len(settingsFontLabels)+len(systemFonts)+1)
+	out = append(out, settingsFontLabels...)
+	label := fontDisplayLabel(current)
+	hasCurrent := false
+	for _, preset := range settingsFontLabels {
+		if preset == label {
+			hasCurrent = true
+			break
+		}
+	}
+	if !hasCurrent {
+		for _, name := range systemFonts {
+			if name == label {
+				hasCurrent = true
+				break
+			}
+		}
+		if !hasCurrent && validCustomFont(label) {
+			out = append(out, label)
+		}
+	}
+	out = append(out, systemFonts...)
+	return out
+}
+
 var readingWidths = map[string]float32{"narrow": 600, "comfort": 856, "wide": 1040}
 
 // normalized 逐字段校验设置，不合法的值回落默认。
 func (s nativeSettings) normalized() nativeSettings {
 	out := defaultNativeSettings()
-	if _, ok := editorFonts[s.Font]; ok {
+	if _, ok := editorFonts[s.Font]; ok || validCustomFont(s.Font) {
 		out.Font = s.Font
 	}
 	if s.FontSize >= 12 && s.FontSize <= 28 {
@@ -113,6 +223,16 @@ const (
 	sidebarMaxWidth     = 520
 )
 
+type nativeEditorKey struct {
+	id string
+	ed documentEditor
+}
+
+type nativeThemeKey struct {
+	theme    string
+	fontSize float32
+}
+
 // nativeApp 是主窗口的全部界面状态。View 只在主线程读取；后台 IO 经 Window.Update 写回。
 type nativeApp struct {
 	files     *Files
@@ -123,11 +243,47 @@ type nativeApp struct {
 	mu     sync.Mutex
 	writes sync.WaitGroup // 后台写设置与草稿的协程，测试清理前等它们结束
 	win    *mygo.Window
+	uiCtx  *ui.Context
+
+	// MyGo 1.0 保留模式响应式信号。
+	uiRev                *ui.Signal[uint64]
+	editorKeySig         *ui.Signal[nativeEditorKey]
+	themeKeySig          *ui.Signal[nativeThemeKey]
+	shortcutsSig         *ui.Signal[nativeShortcuts]
+	settingsOnSig        *ui.Signal[bool]
+	settingsSecSig       *ui.Signal[string]
+	sidebarSig           *ui.Signal[float32]
+	sidebarWidthSig      *ui.Signal[float32]
+	sidebarModeSig       *ui.Signal[string]
+	findOnSig            *ui.Signal[bool]
+	findQuerySig         *ui.Signal[string]
+	replaceTextSig       *ui.Signal[string]
+	navQuerySig          *ui.Signal[string]
+	promptOpenSig        *ui.Signal[bool]
+	promptTextSig        *ui.Signal[string]
+	rawOpenSig           *ui.Signal[bool]
+	rawTextSig           *ui.Signal[string]
+	exportOpenSig        *ui.Signal[bool]
+	customThemeOpenSig   *ui.Signal[bool]
+	customThemeNameSig   *ui.Signal[string]
+	customThemePaperSig  *ui.Signal[string]
+	customThemeInkSig    *ui.Signal[string]
+	customThemeAccentSig *ui.Signal[string]
+	customThemeCodeBGSig *ui.Signal[string]
+	shortcutOpenSig      *ui.Signal[bool]
+	shortcutQuerySig     *ui.Signal[string]
+	shortcutHelpOpenSig  *ui.Signal[bool]
+	shortcutHelpQuerySig *ui.Signal[string]
+	paletteOpenSig       *ui.Signal[bool]
+	paletteQuerySig      *ui.Signal[string]
+	updateOpenSig        *ui.Signal[bool]
+	fontLabelSig         *ui.Signal[string]
+	fontOptionsSig       *ui.Signal[[]string]
 
 	tabs          []*nativeTab
 	current       int
 	visibleTabID  string // 仅在切换标签时滚动定位，允许用户自由横向浏览。
-	tabScroll     ui.ScrollState
+	tabScroll     *ui.ScrollState
 	sidebar       float32
 	sidebarDrag   bool    // 正在拖动侧栏边缘，松手时才保存宽度
 	sidebarFrom   float32 // 按下时指针在窗口中的横坐标
@@ -153,8 +309,8 @@ type nativeApp struct {
 	statsWords      int
 	outlineHeadings []nativeHeading
 
-	settings    nativeSettings
-	settingsOn  bool
+	settings         nativeSettings
+	settingsOn       bool
 	findOn           bool
 	findQuery        string
 	findNote         string
@@ -185,14 +341,16 @@ type nativeApp struct {
 	editedAt map[string]time.Time
 	seenText map[string]string
 
-	closed  atomic.Bool
-	booted  atomic.Bool
-	treeGen atomic.Uint64
+	closed      atomic.Bool
+	booted      atomic.Bool
+	fontsLoaded atomic.Bool
+	treeGen     atomic.Uint64
+	systemFonts []string
 
-	// verifyStep 由原生验证在真实帧末尾驱动界面，正式运行保持 nil。
-	verifyStep            func(*ui.Context)
-	sidebarHandle         ui.Handle
-	settingsSidebarHandle ui.Handle
+	// verifyStep 由原生验证在挂载或帧同步时驱动界面，正式运行保持 nil。
+	verifyStep        func()
+	sidebarEl         ui.Element
+	settingsSidebarEl ui.Element
 	closePrompt           bool
 	unrestored            []nativeDraft
 	recoveryBlocked       bool
@@ -230,25 +388,25 @@ type nativeApp struct {
 	paletteIndex int
 
 	// 设置页的临时状态。
-	updateNote        string
-	updateOpen        bool
-	updateDownloading bool // 正在下载或安装，弹窗显示进度条
+	updateNote          string
+	updateOpen          bool
+	updateDownloading   bool // 正在下载或安装，弹窗显示进度条
 	updateCancel        context.CancelFunc
 	updateProgressReset func()
 	updateDownloaded    int64
-	updateTotal       int64
-	updateError       string
-	updateNotesScroll ui.ScrollState
-	confirmClear      string
-	settingsStatus    string
-	shortcutOpen      bool
-	shortcutAction    string
-	shortcutCandidate string
-	shortcutStatus    string
-	shortcutRecording bool
-	shortcutQuery     string
-	shortcutHelpOpen  bool
-	shortcutHelpQuery string
+	updateTotal         int64
+	updateError         string
+	updateNotesScroll   *ui.ScrollState
+	confirmClear        string
+	settingsStatus      string
+	shortcutOpen        bool
+	shortcutAction      string
+	shortcutCandidate   string
+	shortcutStatus      string
+	shortcutRecording   bool
+	shortcutQuery       string
+	shortcutHelpOpen    bool
+	shortcutHelpQuery   string
 
 	// 公式、图表等原文块的源码编辑框。
 	rawOpen bool
@@ -260,15 +418,126 @@ func newNativeApp(files *Files, workspace *Workspace, assets *Assets, updates *U
 	return &nativeApp{
 		files: files, workspace: workspace, assets: assets, updates: updates,
 		sidebar: 248, settings: defaultNativeSettings(),
+		tabScroll: ui.NewScrollState(), updateNotesScroll: ui.NewScrollState(),
 		openDirs: map[string]bool{}, saveGen: map[string]uint64{}, saving: map[string]bool{}, conflicts: map[string]bool{},
 		editedAt: map[string]time.Time{}, seenText: map[string]string{},
 	}
+}
+
+func (a *nativeApp) ensureSignals() {
+	if a.uiRev != nil {
+		return
+	}
+	a.uiRev = ui.NewSignal[uint64](0)
+	a.editorKeySig = ui.NewSignal(a.currentEditorKey())
+	a.themeKeySig = ui.NewSignal(nativeThemeKey{theme: a.settings.Theme, fontSize: a.settings.FontSize})
+	a.shortcutsSig = ui.NewSignal(a.settings.Shortcuts)
+	a.settingsOnSig = ui.NewSignal(a.settingsOn)
+	a.settingsSecSig = ui.NewSignal(a.settingsSection)
+	a.sidebarSig = ui.NewSignal(a.sidebar)
+	a.sidebarWidthSig = ui.NewSignal(a.settings.SidebarWidth)
+	a.sidebarModeSig = ui.NewSignal(a.sidebarMode)
+	a.findOnSig = ui.NewSignal(a.findOn)
+	a.findQuerySig = ui.NewSignal(a.findQuery)
+	a.replaceTextSig = ui.NewSignal(a.replaceText)
+	a.navQuerySig = ui.NewSignal(a.navQuery)
+	a.promptOpenSig = ui.NewSignal(a.promptOpen)
+	a.promptTextSig = ui.NewSignal(a.promptText)
+	a.rawOpenSig = ui.NewSignal(a.rawOpen)
+	a.rawTextSig = ui.NewSignal(a.rawText)
+	a.exportOpenSig = ui.NewSignal(a.exportOpen)
+	a.customThemeOpenSig = ui.NewSignal(a.customThemeOpen)
+	a.customThemeNameSig = ui.NewSignal(a.customThemeName)
+	a.customThemePaperSig = ui.NewSignal(a.customThemePaper)
+	a.customThemeInkSig = ui.NewSignal(a.customThemeInk)
+	a.customThemeAccentSig = ui.NewSignal(a.customThemeAccent)
+	a.customThemeCodeBGSig = ui.NewSignal(a.customThemeCodeBG)
+	a.shortcutOpenSig = ui.NewSignal(a.shortcutOpen)
+	a.shortcutQuerySig = ui.NewSignal(a.shortcutQuery)
+	a.shortcutHelpOpenSig = ui.NewSignal(a.shortcutHelpOpen)
+	a.shortcutHelpQuerySig = ui.NewSignal(a.shortcutHelpQuery)
+	a.paletteOpenSig = ui.NewSignal(a.paletteOpen)
+	a.paletteQuerySig = ui.NewSignal(a.paletteQuery)
+	a.updateOpenSig = ui.NewSignal(a.updateOpen)
+	a.fontLabelSig = ui.NewSignal(fontDisplayLabel(a.settings.Font))
+	a.fontOptionsSig = ui.NewSignalFunc(buildFontOptions(a.settings.Font, a.systemFonts), slices.Equal)
+	if a.tabScroll == nil {
+		a.tabScroll = ui.NewScrollState()
+	}
+	if a.updateNotesScroll == nil {
+		a.updateNotesScroll = ui.NewScrollState()
+	}
+}
+
+func setIfChanged[T comparable](sig *ui.Signal[T], v T) {
+	if sig != nil && sig.Peek() != v {
+		sig.Set(v)
+	}
+}
+
+func (a *nativeApp) currentEditorKey() nativeEditorKey {
+	if tab := a.active(); tab != nil {
+		return nativeEditorKey{id: tab.id, ed: tab.editor}
+	}
+	return nativeEditorKey{}
+}
+
+// syncSignals 把 nativeApp 上的字段状态同步到保留模式信号，供视图局部刷新。
+func (a *nativeApp) syncSignals() {
+	a.ensureSignals()
+	setIfChanged(a.editorKeySig, a.currentEditorKey())
+	setIfChanged(a.themeKeySig, nativeThemeKey{theme: a.settings.Theme, fontSize: a.settings.FontSize})
+	setIfChanged(a.shortcutsSig, a.settings.Shortcuts)
+	setIfChanged(a.settingsOnSig, a.settingsOn)
+	setIfChanged(a.settingsSecSig, a.settingsSection)
+	setIfChanged(a.sidebarSig, a.sidebar)
+	setIfChanged(a.sidebarWidthSig, a.settings.SidebarWidth)
+	setIfChanged(a.sidebarModeSig, a.sidebarMode)
+	setIfChanged(a.findOnSig, a.findOn)
+	setIfChanged(a.findQuerySig, a.findQuery)
+	setIfChanged(a.replaceTextSig, a.replaceText)
+	setIfChanged(a.navQuerySig, a.navQuery)
+	setIfChanged(a.promptOpenSig, a.promptOpen)
+	setIfChanged(a.promptTextSig, a.promptText)
+	setIfChanged(a.rawOpenSig, a.rawOpen)
+	setIfChanged(a.rawTextSig, a.rawText)
+	setIfChanged(a.exportOpenSig, a.exportOpen)
+	setIfChanged(a.customThemeOpenSig, a.customThemeOpen)
+	setIfChanged(a.customThemeNameSig, a.customThemeName)
+	setIfChanged(a.customThemePaperSig, a.customThemePaper)
+	setIfChanged(a.customThemeInkSig, a.customThemeInk)
+	setIfChanged(a.customThemeAccentSig, a.customThemeAccent)
+	setIfChanged(a.customThemeCodeBGSig, a.customThemeCodeBG)
+	setIfChanged(a.shortcutOpenSig, a.shortcutOpen)
+	setIfChanged(a.shortcutQuerySig, a.shortcutQuery)
+	setIfChanged(a.shortcutHelpOpenSig, a.shortcutHelpOpen)
+	setIfChanged(a.shortcutHelpQuerySig, a.shortcutHelpQuery)
+	setIfChanged(a.paletteOpenSig, a.paletteOpen)
+	setIfChanged(a.paletteQuerySig, a.paletteQuery)
+	setIfChanged(a.updateOpenSig, a.updateOpen)
+	setIfChanged(a.fontLabelSig, fontDisplayLabel(a.settings.Font))
+	if a.fontOptionsSig != nil {
+		next := buildFontOptions(a.settings.Font, a.systemFonts)
+		if !slices.Equal(a.fontOptionsSig.Peek(), next) {
+			a.fontOptionsSig.Set(next)
+		}
+	}
+}
+
+// notify 在主线程同步全部信号并递增界面版本，驱动保留模式视图更新。
+func (a *nativeApp) notify() {
+	if a.uiRev == nil {
+		return
+	}
+	a.syncSignals()
+	a.uiRev.Set(a.uiRev.Peek() + 1)
 }
 
 func (a *nativeApp) attach(win *mygo.Window) {
 	a.mu.Lock()
 	a.win = win
 	a.mu.Unlock()
+	a.syncWindowTheme(nativeThemeSource(a.settings.Theme))
 }
 
 func (a *nativeApp) window() *mygo.Window {
@@ -291,6 +560,7 @@ func (a *nativeApp) update(fn func()) {
 			return
 		}
 		fn()
+		a.notify()
 	})
 }
 
@@ -348,6 +618,7 @@ func (a *nativeApp) adopt(doc documents.Document, markdown string) {
 			if changed {
 				a.persistSession()
 			}
+			a.notify()
 			return
 		}
 	}
@@ -368,6 +639,7 @@ func (a *nativeApp) adopt(doc documents.Document, markdown string) {
 	if doc.Path != "" {
 		a.persistSession()
 	}
+	a.notify()
 }
 
 // replaceEditor 只用于外部重新加载，刻意丢掉旧撤销历史。
@@ -386,6 +658,7 @@ func (a *nativeApp) replaceEditor(id, markdown string) {
 	delete(a.seenText, id)
 	delete(a.editedAt, id)
 	a.refreshTitle()
+	a.notify()
 }
 
 func (a *nativeApp) connectEditor(editor documentEditor) {
@@ -393,6 +666,7 @@ func (a *nativeApp) connectEditor(editor documentEditor) {
 		links.SetOpenLink(func(url string) {
 			if err := validateExternalURL(url); err != nil {
 				a.notice = err.Error()
+				a.notify()
 				return
 			}
 			go func() {
@@ -407,9 +681,7 @@ func (a *nativeApp) connectEditor(editor documentEditor) {
 	}
 	if live, ok := editor.(interface{ SetInvalidate(func()) }); ok {
 		live.SetInvalidate(func() {
-			if win := a.window(); win != nil && !a.closed.Load() {
-				win.Invalidate()
-			}
+			a.update(func() {})
 		})
 	}
 }
@@ -442,10 +714,32 @@ func (a *nativeApp) pendingEdit(tab *nativeTab) bool {
 	return ok && seen != tab.editor.Markdown()
 }
 
+func (a *nativeApp) loadSystemFontsAsync() {
+	if !a.fontsLoaded.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		names := collectSystemFontNames(listSystemFonts())
+		a.update(func() {
+			a.systemFonts = names
+			a.notify()
+		})
+	}()
+}
+
+func (a *nativeApp) pickEditorFont(label string) {
+	id := fontIDForLabel(label)
+	if id == "" || id == a.settings.Font {
+		return
+	}
+	a.changeSettings(func(s *nativeSettings) { s.Font = id })
+}
+
 func (a *nativeApp) boot() {
 	if !a.booted.CompareAndSwap(false, true) {
 		return
 	}
+	a.loadSystemFontsAsync()
 	go func() {
 		settings := loadNativeSettings()
 		customThemes := loadCustomExportThemes()
@@ -483,6 +777,7 @@ func (a *nativeApp) applySettings() {
 			a.configureEditor(tab.editor)
 		}
 	}
+	a.notify()
 }
 
 // configureEditor 把当前设置应用到一个编辑器。排版相关的方法只有真实编辑器实现。
@@ -492,7 +787,7 @@ func (a *nativeApp) configureEditor(editor documentEditor) {
 		e.SetReadOnly(a.reading)
 	}
 	if e, ok := editor.(interface{ SetFontFamily(string) }); ok {
-		e.SetFontFamily(editorFonts[a.settings.Font])
+		e.SetFontFamily(resolveEditorFont(a.settings.Font))
 	}
 	if e, ok := editor.(interface{ SetLineHeight(float32) }); ok {
 		e.SetLineHeight(a.settings.LineHeight)
@@ -551,6 +846,7 @@ func (a *nativeApp) selectTab(index int) {
 	}
 	a.refreshTitle()
 	a.persistSession()
+	a.notify()
 }
 
 func (a *nativeApp) enqueueOpen(paths []string) {
@@ -623,6 +919,7 @@ func (a *nativeApp) command(name string) {
 	// 阅读模式仍允许保存和导航，所有内容修改入口统一拦截。
 	if a.reading && editingCommand(name) {
 		a.notice = "阅读模式下不能修改内容"
+		a.notify()
 		return
 	}
 	switch name {
@@ -716,6 +1013,7 @@ func (a *nativeApp) command(name string) {
 	}
 	a.syncEditor(a.active())
 	a.refreshTitle()
+	a.notify()
 }
 
 func (a *nativeApp) openDialog() {
@@ -798,7 +1096,9 @@ func (a *nativeApp) askLink() {
 			return
 		}
 		editor.InsertLink(label, url)
+		a.notify()
 	}
+	a.notify()
 }
 
 func splitLink(raw string) (label, url string, ok bool) {
@@ -857,13 +1157,16 @@ func (a *nativeApp) runFind() {
 	}
 	if strings.TrimSpace(a.findQuery) == "" {
 		a.findNote = ""
+		a.notify()
 		return
 	}
 	if tab.editor.Find(a.findQuery) {
 		a.findNote = "已定位"
+		a.notify()
 		return
 	}
 	a.findNote = "未找到"
+	a.notify()
 }
 
 func (a *nativeApp) setTheme(theme string) {

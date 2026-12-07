@@ -96,6 +96,7 @@ func TestP2CommandPaletteSearchKeyboardAndModes(t *testing.T) {
 	view.Key(ui.Cmd|ui.Shift, ui.KeyP)
 	view.Frame()
 	app.paletteQuery = "专注模式"
+	app.notify()
 	view.Frame()
 	if !view.HasText("专注模式") {
 		t.Fatal("命令面板筛选未命中专注模式")
@@ -130,6 +131,7 @@ func TestP2CommandPaletteSearchKeyboardAndModes(t *testing.T) {
 		t.Fatalf("源码模式下富文本命令应禁用：%+v", items)
 	}
 	app.paletteQuery = "打开导出设置"
+	app.notify()
 	view.Frame()
 	view.Key(0, ui.KeyEnter)
 	view.Frame()

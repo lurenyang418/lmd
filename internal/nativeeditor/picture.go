@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,7 +33,7 @@ const maxSVGBytes = 8 << 20
 const maxSVGOverlays = 512
 
 // vectorPaper 是深色主题下垫在矢量图后面的纸色。矢量图通常按浅色背景配色，内嵌的文字位图也是深色字。
-var vectorPaper = ui.RGB(250, 249, 245)
+var vectorPaper = style.RGB(250, 249, 245)
 
 // BitmapPicture 把位图包成 Picture；位图为空时返回 nil。
 func BitmapPicture(bm *ui.Bitmap) *Picture {

@@ -15,7 +15,7 @@ func TestSourceReadOnlyRejectsTyping(t *testing.T) {
 	if s.Replace("正文", "改写", false) != 0 || s.Markdown() != "# 只读\n\n正文\n" {
 		t.Fatalf("只读替换应被拒绝：%q", s.Markdown())
 	}
-	if s.HandleInput(nil, ui.InputEvent{Kind: ui.InputText, Text: "键入"}) {
+	if s.HandleInput(ui.InputEvent{Kind: ui.InputText, Text: "键入"}) {
 		t.Fatal("只读不应接收键入")
 	}
 	if s.Markdown() != "# 只读\n\n正文\n" {

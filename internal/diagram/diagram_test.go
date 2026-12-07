@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -283,7 +284,7 @@ func sampleDiagrams(t *testing.T) []string {
 }
 
 func testStyle() Style {
-	return Style{Font: ui.Font{Family: "system-ui", Size: 14}, Text: ui.RGB(48, 46, 43), NodeFill: ui.RGB(241, 238, 230), NodeLine: ui.RGB(189, 120, 88), Edge: ui.RGB(121, 113, 104), LabelFill: ui.RGB(250, 249, 245), GroupFill: ui.RGB(245, 243, 236), GroupLine: ui.RGB(232, 225, 215)}
+	return Style{Font: ui.Font{Family: "system-ui", Size: 14}, Text: mygostyle.RGB(48, 46, 43), NodeFill: mygostyle.RGB(241, 238, 230), NodeLine: mygostyle.RGB(189, 120, 88), Edge: mygostyle.RGB(121, 113, 104), LabelFill: mygostyle.RGB(250, 249, 245), GroupFill: mygostyle.RGB(245, 243, 236), GroupLine: mygostyle.RGB(232, 225, 215)}
 }
 
 // TestPaintSamples 在离屏窗口里画出示例与各种外形，确认 Paint 不 panic、限宽生效。
@@ -314,8 +315,8 @@ func TestPaintSamples(t *testing.T) {
 	if narrow := mustParse(t, sources[0]).Layout(testStyle(), wide.Width/2); narrow.Width > wide.Width/2+.5 || narrow.k >= 1 {
 		t.Fatalf("图宽于限宽时应等比缩小：%v → %v", wide.Width, narrow.Width)
 	}
-	view := func(c *ui.Context) {
-		ui.Box(c).Size(600, height).Background(ui.RGB(250, 249, 245)).Draw(func(p *ui.Painter, r ui.Rect) {
+	view := func() {
+		ui.Box().Style(mygostyle.Width(600), mygostyle.Height(height), mygostyle.Background(mygostyle.RGB(250, 249, 245))).Draw(func(p *ui.Painter, r ui.Rect) {
 			y := r.Y + 16
 			for _, l := range layouts {
 				l.Paint(p, r.X+20, y)
@@ -323,7 +324,7 @@ func TestPaintSamples(t *testing.T) {
 			}
 		})
 	}
-	tt := ui.NewTester(view, 600, int(height))
+	tt := ui.NewTester(view, 600, height)
 	tt.SetScale(2)
 	tt.Frame()
 	img := tt.Image()
@@ -476,16 +477,15 @@ func TestDiagramKindsRejectBadAndHostileInput(t *testing.T) {
 	}
 }
 
-
 func TestMonochromeStyleAvoidsChromaticPalette(t *testing.T) {
 	style := Style{
-		Text:       ui.Hex("#111111"),
-		LabelFill:  ui.Hex("#ffffff"),
-		NodeFill:   ui.Hex("#ffffff"),
-		NodeLine:   ui.Hex("#333333"),
-		Edge:       ui.Hex("#333333"),
-		GroupFill:  ui.Hex("#fafafa"),
-		GroupLine:  ui.Hex("#999999"),
+		Text:       mygostyle.Hex("#111111"),
+		LabelFill:  mygostyle.Hex("#ffffff"),
+		NodeFill:   mygostyle.Hex("#ffffff"),
+		NodeLine:   mygostyle.Hex("#333333"),
+		Edge:       mygostyle.Hex("#333333"),
+		GroupFill:  mygostyle.Hex("#fafafa"),
+		GroupLine:  mygostyle.Hex("#999999"),
 		Monochrome: true,
 	}
 	for _, src := range []string{
