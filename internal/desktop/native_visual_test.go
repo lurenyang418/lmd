@@ -134,8 +134,8 @@ func TestNativeVisualRestoresCompactChrome(t *testing.T) {
 	if !ok || side.X != 8 || side.Y != 8 || side.W != sidebarDefaultWidth-16 || side.H != 744 {
 		t.Fatalf("浮动侧栏尺寸不符：%+v", side)
 	}
-	if !view.HasText("大纲：山中来信") || !view.HasText("lmd") || !view.HasText("UTF-8") {
-		t.Fatal("原版大纲、品牌或状态栏缺失")
+	if !view.HasText("大纲：山中来信") || !view.HasText("UTF-8") {
+		t.Fatal("原版大纲或状态栏缺失")
 	}
 	if view.HasText("加粗") || view.HasText("保存文档") {
 		t.Fatal("格式/保存操作不应常驻占据正文")
@@ -297,7 +297,7 @@ func TestNativeFontSizeScalesWholeInterface(t *testing.T) {
 	measure := func() map[string]ui.Rect {
 		view.Frame()
 		out := map[string]ui.Rect{}
-		for _, label := range []string{"lmd", tab, "UTF-8", "状态栏", "大纲：山中来信"} {
+		for _, label := range []string{"大纲", tab, "UTF-8", "状态栏", "大纲：山中来信"} {
 			r, ok := view.Find(label)
 			if !ok {
 				t.Fatalf("界面缺少 %s", label)
@@ -312,7 +312,7 @@ func TestNativeFontSizeScalesWholeInterface(t *testing.T) {
 	}
 	app.setFont(24)
 	large := measure()
-	for _, label := range []string{"lmd", "UTF-8", "状态栏", "大纲：山中来信"} {
+	for _, label := range []string{"大纲", "UTF-8", "状态栏", "大纲：山中来信"} {
 		if got, want := large[label].H/base[label].H, float32(24)/uiBaseFontSize; got < want-.05 || got > want+.05 {
 			t.Fatalf("%s 应随字号放大到 %.2f 倍，得到 %.2f", label, want, got)
 		}

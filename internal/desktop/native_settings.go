@@ -17,7 +17,7 @@ import (
 // settingsPalette 用三档文字和填充层次组织设置页，分类图标保留独立的低饱和色。
 type settingsPalette struct {
 	paper, fill, fillStrong, ink, muted, faint, accent, selected, quoteRule style.Color
-	iconTiles                                                               [5]style.Color
+	iconTiles                                                               [4]style.Color
 }
 
 var (
@@ -33,10 +33,10 @@ func buildSettingsPalette(dark bool) settingsPalette {
 		ink: t.Text, muted: t.TextMuted, faint: t.TextMuted.Alpha(.75),
 		accent: t.Accent, selected: t.Accent.Alpha(.15).Over(t.Surface),
 		quoteRule: nativeeditor.QuoteRule(t),
-		iconTiles: [5]style.Color{style.Hex("#ad735c"), style.Hex("#b08b50"), style.Hex("#8f7a65"), style.Hex("#7c886a"), style.Hex("#73818a")},
+		iconTiles: [4]style.Color{style.Hex("#ad735c"), style.Hex("#8f7a65"), style.Hex("#7c886a"), style.Hex("#73818a")},
 	}
 	if dark {
-		p.iconTiles = [5]style.Color{style.Hex("#996a54"), style.Hex("#957c50"), style.Hex("#7c6b5a"), style.Hex("#6e795e"), style.Hex("#65757d")}
+		p.iconTiles = [4]style.Color{style.Hex("#996a54"), style.Hex("#7c6b5a"), style.Hex("#6e795e"), style.Hex("#65757d")}
 	}
 	return p
 }
@@ -53,12 +53,11 @@ func settingsColors(dark bool) settingsPalette {
 	return settingsLightPalette
 }
 
-var settingsTabs = []struct{ id, label, icon, intro string }{
-	{"editor", "编辑器", "square-pen", "为自己的书写节奏，留一点空间。"},
-	{"appearance", "外观", "sun", "让每一份 Markdown，都有适合阅读的样子。"},
-	{"export", "导出", "download", "为导出的 HTML 与 PDF 选择独立的排版风格与页面设置。"},
-	{"shortcuts", "快捷键", "command", "当前快捷键绑定。"},
-	{"general", "通用", "sliders-horizontal", "管理书写习惯与本机数据。"},
+var settingsTabs = []struct{ id, label, icon string }{
+	{"editor", "编辑器", "square-pen"},
+	{"export", "导出", "download"},
+	{"shortcuts", "快捷键", "command"},
+	{"general", "通用", "sliders-horizontal"},
 }
 
 func (a *nativeApp) closeSettings() {
@@ -133,7 +132,7 @@ func (a *nativeApp) viewSettings() {
 			}),
 		)
 		main.Children(func() {
-			ui.Row().Style(style.Gap(12), style.Align(style.Center)).DragWindow().Children(func() {
+			ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Margin(0, 0, 18, 0)).DragWindow().Children(func() {
 				ui.Text(func() string {
 					return settingsTabs[settingsSectionIndex(a.settingsSecSig.Get())].label
 				}).Style(style.FontSize(scaledNum(28)), style.FontWeight(600), style.LetterSpacing(-.8), style.Grow(1), style.MinWidth(0))
@@ -150,15 +149,18 @@ func (a *nativeApp) viewSettings() {
 					a.closeSettings()
 				})
 			})
-			ui.ScrollView().Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 0, 20, 0)).Children(func() {
-				ui.Text(func() string {
-					return settingsTabs[settingsSectionIndex(a.settingsSecSig.Get())].intro
-				}).Style(
-					style.FontSize(scaledNum(13)),
-					style.LineHeight(1.5),
-					style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
-					style.Margin(9, 0, 22, 0),
-				)
+			// 滚动区向右伸进外边距，让滚动条贴着页面右侧，不压在按钮和卡片边缘上。
+			ui.ScrollView().Style(
+				style.Grow(1),
+				style.MinHeight(0),
+				style.Dynamic(func() style.Attr {
+					inset := float32(14)
+					if isCompact.Get() {
+						inset = 8
+					}
+					return style.Of(style.Margin(0, -inset, 0, 0), style.Padding(0, inset, 20, 0))
+				}),
+			).Children(func() {
 				ui.DynamicOn(func() string {
 					return settingsTabs[settingsSectionIndex(a.settingsSecSig.Get())].id
 				}, func(secID string) {
@@ -173,10 +175,7 @@ func (a *nativeApp) viewSettings() {
 					ui.Dynamic(func() {
 						_ = a.uiRev.Get()
 						p := settingsColors(c.Theme().Dark)
-						narrow := isNarrow.Get()
 						switch secID {
-						case "appearance":
-							a.viewSettingsAppearance(p, narrow)
 						case "export":
 							a.viewSettingsExport(p)
 						case "general":
@@ -185,7 +184,7 @@ func (a *nativeApp) viewSettings() {
 					})
 				})
 			})
-			ui.Row().Style(style.Padding(10, 0, 0, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Padding(14, 0, 0, 0), style.Margin(6, 0, 0, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 				ui.Icon(nativeIcons["check"]).Style(
 					style.Width(scaledPx(13)),
 					style.Height(scaledPx(13)),
@@ -249,20 +248,6 @@ func (a *nativeApp) viewSettingsSidebar(isNarrow, isCompact *ui.Memo[bool]) {
 	).Label("设置导航").Ref(&a.settingsSidebarEl)
 
 	side.Children(func() {
-		ui.Show(func() bool { return !isCompact.Get() }, func() {
-			ui.Text("lmd").Style(
-				style.FontSize(scaledNum(22)),
-				style.FontWeight(600),
-				style.LetterSpacing(-.7),
-				style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).ink }),
-				style.Margin(0, 12),
-			)
-			ui.Text("设置").Style(
-				style.FontSize(scaledNum(12)),
-				style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
-				style.Margin(7, 12, 28, 12),
-			)
-		})
 		ui.Column().Style(
 			style.Dynamic(func() style.Attr {
 				if isCompact.Get() {
@@ -451,6 +436,53 @@ func settingsLink(p settingsPalette, label string) ui.Element {
 	return b
 }
 
+// settingsIconSegmented 是图标分段选择，减少文字占位，悬停显示选项说明。
+func settingsIconSegmented(p settingsPalette, icons, labels []string, selected int, pick func(i int)) {
+	ui.Row().Style(style.NoShrink(true), style.Padding(3), style.Gap(2), style.Radius(10), style.Background(p.fillStrong)).Children(func() {
+		for i, label := range labels {
+			idx := i
+			color := p.muted
+			attrs := []style.Attr{
+				style.Width(scaledPx(32)),
+				style.Height(scaledPx(26)),
+				style.Radius(8),
+				style.Cursor(style.CursorPointer),
+			}
+			if idx == selected {
+				color = p.ink
+				attrs = append(attrs, style.Background(p.selected))
+			} else {
+				attrs = append(attrs, style.Hover(style.Background(p.fill)))
+			}
+			b := ui.ButtonBase().Style(attrs...).Label(label).Tooltip(label)
+			b.Children(func() {
+				ui.Icon(nativeIcons[icons[idx]]).Style(style.Width(scaledPx(14)), style.Height(scaledPx(14)), style.TextColor(color))
+			})
+			b.OnClick(func() {
+				pick(idx)
+			})
+		}
+	})
+}
+
+// settingsIconFilled 是填充色图标按钮，用于清理与编辑等动作。
+func settingsIconFilled(p settingsPalette, icon, label, tip string) ui.Element {
+	b := ui.ButtonBase().Style(
+		style.Width(scaledPx(30)),
+		style.Height(scaledPx(30)),
+		style.NoShrink(true),
+		style.Radius(10),
+		style.Background(p.fillStrong),
+		style.TextColor(p.muted),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(p.fill), style.TextColor(p.ink)),
+	).Label(label).Tooltip(tip)
+	b.Children(func() {
+		ui.Icon(nativeIcons[icon]).Style(style.Width(scaledPx(15)), style.Height(scaledPx(15)))
+	})
+	return b
+}
+
 // settingsFilled 是填充色的小按钮，用于清理与自定义快捷键。
 func settingsFilled(p settingsPalette, label string) ui.Element {
 	b := ui.ButtonBase().Style(
@@ -624,76 +656,29 @@ func (a *nativeApp) viewSettingsEditor() {
 	})
 }
 
-func (a *nativeApp) viewSettingsAppearance(p settingsPalette, narrow bool) {
-	c := ui.Current()
-	ui.Row().Style(style.Width(style.Fill), style.MinHeight(36), style.Margin(0, 0, 24, 0), style.Gap(16), style.Align(style.Center)).Children(func() {
-		ui.Text("外观模式").Style(style.FontSize(scaledNum(13)), style.FontWeight(500), style.TextColor(p.ink), style.Grow(1), style.MinWidth(0))
-		settingsSegmented(p, settingsThemeLabels, indexOf(settingsThemeIDs, a.settings.Theme), true, func(i int) { a.setTheme(settingsThemeIDs[i]) })
-	})
-	dir := style.Horizontal
-	if narrow {
-		dir = style.Vertical
-	}
-	previews := ui.Column().Style(style.Width(style.Fill), style.Gap(18), style.Direction(dir))
-	const book = `"Newsreader", "Songti SC", "STSong", "Noto Serif CJK SC", serif`
-	previews.Children(func() {
-		for _, dark := range []bool{false, true} {
-			preview := settingsColors(dark)
-			name := "lmd 浅色"
-			if dark {
-				name = "lmd 深色"
-			}
-			cardAttrs := []style.Attr{
-				style.Grow(1),
-				style.Basis(0),
-				style.MinWidth(0),
-				style.MinHeight(340),
-				style.Padding(24),
-				style.Gap(18),
-				style.Radius(10),
-				style.Background(preview.fill),
-			}
-			// 跟随系统时突出当前实际生效的主题；抵消描边宽度以保持内容位置。
-			if dark == c.Theme().Dark {
-				cardAttrs = append(cardAttrs, style.BorderWidth(2), style.BorderColor(p.accent), style.Padding(22))
-			}
-			card := ui.Column().Key(name).Style(cardAttrs...).Label(name + "预览")
-			card.Children(func() {
-				ui.Text(name).Style(style.Font(sourceFontFamily), style.FontSize(scaledNum(11)), style.TextColor(preview.muted))
-				ui.Text("在宁静中，\n看见清晰。").Style(style.Font(book), style.FontSize(scaledNum(29)), style.LineHeight(1.1), style.TextColor(preview.ink))
-				ui.Text("写下一点，再读一遍。\n让下一个想法，慢慢成形。").Style(style.Font(book), style.FontSize(scaledNum(16)), style.LineHeight(1.6), style.TextColor(preview.muted))
-				ui.Box().Style(style.BorderColor(preview.quoteRule), style.Padding(3, 0, 3, 12), style.BorderWidth(0, 0, 0, 2)).Children(func() {
-					ui.Text("为重要的事，留一点空间。").Style(style.Font(book), style.FontSize(scaledNum(15)), style.Italic(true), style.TextColor(preview.muted))
-				})
-				ui.Text("循着一个小小的念头 ↗").Style(style.FontSize(scaledNum(12)), style.TextColor(preview.accent))
-			})
-		}
-	})
-	ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Margin(24, 0), style.Align(style.Center)).Children(func() {
-		ui.Icon(nativeIcons["monitor"]).Style(style.Width(scaledPx(16)), style.Height(scaledPx(16)), style.NoShrink(true), style.TextColor(p.muted))
-		ui.Text("跟随系统时，自动使用对应的浅色或深色主题。").Style(style.FontSize(scaledNum(12)), style.TextColor(p.muted))
-	})
-	ui.Box().Style(style.Width(style.Fill), style.Padding(16, 0, 0, 0)).Children(func() {
-		ui.Text("应用于所有打开的文档").Style(style.FontSize(scaledNum(12)), style.TextColor(p.muted))
-	})
-}
-
 func (a *nativeApp) viewSettingsShortcuts() {
 	c := ui.Current()
-	ui.Row().Style(style.Width(style.Fill), style.Margin(0, 0, 16, 0), style.Gap(10), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Margin(0, 0, 16, 0), style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.SearchField(a.shortcutQuerySig).
+			Placeholder("搜索动作或快捷键…").
+			OnChange(func() { a.shortcutQuery = a.shortcutQuerySig.Peek() }).
+			Label("搜索快捷键").
+			Style(
+				style.Height(scaledPx(30)),
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Radius(10),
+				style.BorderWidth(0),
+				style.Background(func() style.Color { return settingsColors(c.Theme().Dark).fill }),
+			)
 		ui.Dynamic(func() {
 			p := settingsColors(c.Theme().Dark)
-			settingsFilled(p, "自定义快捷键…").OnClick(func() {
+			settingsIconFilled(p, "square-pen", "自定义快捷键…", "自定义快捷键").OnClick(func() {
 				a.shortcutOpen, a.shortcutAction = true, shortcutActions[0].id
 				a.shortcutCandidate, a.shortcutStatus, a.shortcutRecording = "", "", false
 				a.notify()
 			})
 		})
-		ui.SearchField(a.shortcutQuerySig).
-			Placeholder("搜索动作或快捷键…").
-			OnChange(func() { a.shortcutQuery = a.shortcutQuerySig.Peek() }).
-			Label("搜索快捷键").
-			Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0))
 	})
 	ui.Dynamic(func() {
 		_ = a.uiRev.Get()
@@ -914,6 +899,11 @@ func (a *nativeApp) viewSettingsGeneral(p settingsPalette) {
 			}
 		})
 	}
+	settingsGroup(p, "外观", func() {
+		settingsRow(p, "外观模式", "浅色、深色，或跟随系统自动切换。", func() {
+			settingsIconSegmented(p, []string{"sun", "moon", "monitor"}, settingsThemeLabels, indexOf(settingsThemeIDs, a.settings.Theme), func(i int) { a.setTheme(settingsThemeIDs[i]) })
+		})
+	})
 	settingsGroup(p, "书写习惯", func() {
 		settingsRow(p, "专注模式", "淡化当前段落之外的文字。", func() {
 			settingsToggle(p, "专注模式", a.settings.FocusMode, func(on bool) {
@@ -926,36 +916,38 @@ func (a *nativeApp) viewSettingsGeneral(p settingsPalette) {
 			})
 		})
 	})
-	ui.Text("恢复默认设置只影响偏好设置，不清理文档。").Style(style.FontSize(scaledNum(11)), style.LineHeight(1.4), style.TextColor(p.muted), style.Margin(4, 0, 0, 0))
-	for _, item := range []struct{ label, description string }{
-		{"清理恢复草稿", "删除用于意外退出后恢复的草稿。"},
-		{"清理历史记录", "清理应用保存的历史记录。"},
-	} {
-		label := item.label
-		ui.Column().Key("clear:" + label).Style(style.Width(style.Fill)).Children(func() {
-			settingsRow(p, label, item.description, func() {
-				settingsFilled(p, label).Label("开始" + label).OnClick(func() {
-					a.confirmClear = label
-					a.notify()
-				})
-			})
-			if a.confirmClear != label {
-				return
-			}
-			ui.Column().Style(style.Width(style.Fill), style.Padding(12), style.Margin(10, 0, 0, 0), style.Gap(10), style.Radius(5), style.Background(p.fillStrong)).Children(func() {
-				ui.Text("清理后无法恢复，是否继续？").Style(style.FontSize(scaledNum(11)), style.TextColor(p.ink))
-				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-					settingsFilled(p, "确认清理").OnClick(func() {
-						a.clearData(label)
-					})
-					settingsLink(p, "取消").OnClick(func() {
-						a.confirmClear = ""
+	settingsGroup(p, "本机数据", func() {
+		for _, item := range []struct{ label, description string }{
+			{"清理恢复草稿", "删除用于意外退出后恢复的草稿。"},
+			{"清理历史记录", "清理应用保存的历史记录。"},
+		} {
+			label := item.label
+			ui.Column().Key("clear:" + label).Style(style.Width(style.Fill)).Children(func() {
+				settingsRow(p, label, item.description, func() {
+					settingsIconFilled(p, "trash-2", "开始"+label, label).OnClick(func() {
+						a.confirmClear = label
 						a.notify()
 					})
 				})
+				if a.confirmClear != label {
+					return
+				}
+				ui.Column().Style(style.Width(style.Fill), style.Padding(12), style.Margin(0, 0, 12, 0), style.Gap(10), style.Radius(8), style.Background(p.fillStrong)).Children(func() {
+					ui.Text("清理后无法恢复，是否继续？").Style(style.FontSize(scaledNum(11)), style.TextColor(p.ink))
+					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						settingsFilled(p, "确认清理").OnClick(func() {
+							a.clearData(label)
+						})
+						settingsLink(p, "取消").OnClick(func() {
+							a.confirmClear = ""
+							a.notify()
+						})
+					})
+				})
 			})
-		})
-	}
+		}
+	})
+	ui.Text("恢复默认设置只影响偏好设置，不清理文档。").Style(style.FontSize(scaledNum(11)), style.LineHeight(1.4), style.TextColor(p.muted), style.Margin(2, 0, 0, 0))
 }
 
 // clearData 执行设置页里的清理操作。

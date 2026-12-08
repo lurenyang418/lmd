@@ -72,7 +72,7 @@ func nativeIconButton(icon, label string) ui.Element {
 		style.TextColor(style.Palette.TextMuted),
 		style.Cursor(style.CursorPointer),
 		style.Hover(style.Background(style.Palette.Surface), style.TextColor(style.Palette.Text)),
-	).Label(label)
+	).Label(label).Tooltip(label)
 	b.Children(func() { ui.Icon(nativeIcons[icon]).Style(style.Width(16), style.Height(16)) })
 	return b
 }
@@ -309,28 +309,16 @@ func (a *nativeApp) viewTabs() {
 }
 
 func (a *nativeApp) viewSidebar() {
-	// 顶部不留内边距：品牌行自己占满标题栏高度，和红绿灯、标签栏共用一条中线。
+	// 顶部不留内边距：顶行自己占满标题栏高度，和红绿灯、标签栏共用一条中线。
 	c := ui.Current()
-	barSig := c.TitleBar()
 	nativeGlass().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 16, 16, 16)).Label("文档导航").Ref(&a.sidebarEl).Children(func() {
 		// 侧栏外边距 8 加行高的一半正好落在标题栏中线 26 上；固定高度不随窗口变矮而压缩，按钮不会上移。
 		ui.Row().Style(
 			style.Height(nativeTitleBarHeight-16),
 			style.NoShrink(true),
 			style.Margin(0, -6, 0, 0),
-			style.Dynamic(func() style.Attr {
-				// macOS 的红绿灯压在侧栏左上角，品牌标识让出它的位置。
-				brandLeft := float32(0)
-				if barSig.Get().Left > 0 {
-					brandLeft = 64
-				}
-				return style.Padding(0, 0, 0, brandLeft)
-			}),
-			style.Gap(7),
 			style.Align(style.Center),
 		).DragWindow().Children(func() {
-			ui.Icon(nativeIcons["square-pen"]).Style(style.Width(scaledPx(15)), style.Height(scaledPx(15)), style.NoShrink(true), style.TextColor(style.Palette.TextMuted))
-			ui.Text("lmd").Style(style.FontSize(scaledNum(13)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
 			ui.Spacer()
 			nativeIconButton("panel-left", "收起侧栏").Style(style.NoShrink(true)).OnClick(func() {
 				a.command("sidebar")
@@ -637,7 +625,6 @@ func nativeEmptyOutline() {
 
 func (a *nativeApp) viewOutline() {
 	c := ui.Current()
-	ui.Text("当前文档").Style(style.FontSize(scaledNum(10)), style.TextColor(style.Palette.TextMuted), style.LetterSpacing(1.2), style.Padding(8, 4, 8, 4))
 	ui.Dynamic(func() {
 		_ = a.uiRev.Get()
 		_ = a.editorKeySig.Get()
@@ -726,7 +713,14 @@ func (a *nativeApp) viewDocuments() {
 			a.navQuery = a.navQuerySig.Peek()
 		}).
 		Label("筛选 Markdown 文件").
-		Style(style.Height(scaledPx(30)), style.Width(style.Fill), style.FontSize(scaledNum(12)), style.Radius(10))
+		Style(
+			style.Height(scaledPx(30)),
+			style.Width(style.Fill),
+			style.FontSize(scaledNum(12)),
+			style.Radius(10),
+			style.BorderWidth(0),
+			style.Background(func() style.Color { return nativeColors(c.Theme().Dark).switchBG }),
+		)
 	ui.Dynamic(func() {
 		_ = a.uiRev.Get()
 		query := a.navQuerySig.Get()
@@ -989,7 +983,7 @@ func (a *nativeApp) viewFind() {
 				a.runFind()
 			}).
 			Label("查找").
-			Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0))
+			Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0), style.BorderWidth(0), style.Radius(8), style.Background(style.Palette.Background))
 		nativeIconButton("chevron-down", "下一个").OnClick(func() {
 			a.findQuery = a.findQuerySig.Peek()
 			a.runFind()
@@ -999,7 +993,7 @@ func (a *nativeApp) viewFind() {
 			Placeholder("替换为").
 			OnChange(func() { a.replaceText = a.replaceTextSig.Peek() }).
 			Label("替换为").
-			Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0))
+			Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0), style.BorderWidth(0), style.Radius(8), style.Background(style.Palette.Background))
 		if a.findFocusReplace {
 			replaceField.AutoFocus()
 			a.findFocusReplace = false
@@ -1095,13 +1089,16 @@ func (a *nativeApp) viewStatus() {
 			ui.Row().Style(style.Gap(16), style.Align(style.Center)).Children(func() {
 				ui.Text(status)
 				ui.Text("UTF-8")
-				// 按钮文字只反映源码切换的方向，阅读状态单独标注，两者可以同时成立。
-				mode, other := "• 原位编辑", "源码"
-				if sourceMode(tab) {
-					mode, other = "• 源码模式", "原位"
+				// 按钮用图标表达原位编辑与源码切换，悬停显示说明，阅读状态单独标注。
+				inSource := sourceMode(tab)
+				mode, tip := "• 原位编辑", "切换到源码模式"
+				toggleColor := style.Palette.TextMuted
+				if inSource {
+					mode, tip = "• 源码模式", "返回原位编辑"
+					toggleColor = style.Palette.Accent
 				}
 				if a.reading {
-					if sourceMode(tab) {
+					if inSource {
 						mode = "• 源码只读"
 					} else {
 						mode = "• 阅读模式"
@@ -1109,14 +1106,15 @@ func (a *nativeApp) viewStatus() {
 				}
 				ui.Text(mode)
 				toggle := ui.ButtonBase().Style(
-					style.Height(scaledPx(22)),
-					style.Padding(0, 6),
+					style.Width(scaledPx(24)),
+					style.Height(scaledPx(24)),
 					style.Radius(6),
+					style.TextColor(toggleColor),
 					style.Cursor(style.CursorPointer),
-					style.Hover(style.Background(style.Palette.Surface)),
-				).Label("切换原位编辑与源码")
+					style.Hover(style.Background(style.Palette.Surface), style.TextColor(style.Palette.Text)),
+				).Label("切换原位编辑与源码").Tooltip(tip)
 				toggle.Children(func() {
-					ui.Text(other).Style(style.FontSize(scaledNum(11)), style.FontWeight(500), style.TextColor(style.Palette.Accent))
+					ui.Icon(nativeIcons["code-xml"]).Style(style.Width(scaledPx(14)), style.Height(scaledPx(14)))
 				})
 				toggle.OnClick(func() {
 					a.command("source")
@@ -1171,4 +1169,5 @@ var nativeIcons = map[string]*ui.SVG{
 	"redo":               ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>`)),
 	"arrow-left":         ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>`)),
 	"moon":               ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>`)),
+	"trash-2":            ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`)),
 }

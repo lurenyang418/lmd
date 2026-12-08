@@ -217,6 +217,12 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	useStyledEditors(t)
 	app.adopt(app.files.Current(), "正文")
 	app.settingsOn = true
+	sectionMarker := map[string]string{
+		"editor":    "排版与布局",
+		"export":    "导出主题",
+		"shortcuts": "文件操作",
+		"general":   "外观模式",
+	}
 	for _, theme := range []string{"light", "dark"} {
 		app.settings.Theme = theme
 		for _, size := range [][2]int{{1100, 760}, {660, 620}, {500, 620}} {
@@ -225,7 +231,7 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 				app.settingsSection = tab.id
 				app.notify()
 				view.Frame()
-				if !view.HasText(tab.intro) {
+				if !view.HasText(sectionMarker[tab.id]) {
 					t.Fatalf("%s %v：“%s”页没有渲染", theme, size, tab.label)
 				}
 			}
@@ -253,7 +259,7 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	if !ok || side.X != 8 || side.Y != 8 || side.W != sidebarDefaultWidth-16 || side.H != 744 {
 		t.Fatalf("设置侧栏尺寸不符：%+v", side)
 	}
-	for _, text := range []string{"lmd", "排版与布局", "书写与保存", "调整即时生效", "恢复默认设置"} {
+	for _, text := range []string{"排版与布局", "书写与保存", "调整即时生效", "恢复默认设置"} {
 		if !view.HasText(text) {
 			t.Fatalf("编辑器页缺少 %q", text)
 		}
@@ -292,9 +298,9 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	if app.settings.Font != "mono" || app.settings.LineHeight != 1.8 {
 		t.Fatalf("下拉未改变设置：%+v", app.settings)
 	}
-	click("外观")
-	if app.settingsSection != "appearance" || !view.HasText("lmd 深色") {
-		t.Fatal("侧栏入口应跳到外观页")
+	click("通用")
+	if app.settingsSection != "general" || !view.HasText("外观模式") {
+		t.Fatal("通用页应包含外观模式")
 	}
 	click("深色")
 	if app.settings.Theme != "dark" {
@@ -346,39 +352,6 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	view.Frame()
 	if app.settingsOn {
 		t.Fatal("Escape 应返回书写")
-	}
-}
-
-// 预览外圈是当前生效主题的状态标识；检查实际绘制，覆盖系统外观切换。
-func TestSettingsThemePreviewSelection(t *testing.T) {
-	app, _ := newTestApp(t)
-	useStubEditors(t)
-	app.adopt(app.files.Current(), "正文")
-	app.settingsOn, app.settingsSection = true, "appearance"
-	for _, theme := range []string{"light", "dark", "system"} {
-		for _, systemDark := range []bool{false, true} {
-			app.settings.Theme = theme
-			view := ui.NewTester(app.View, 1100, 760)
-			view.SetDark(systemDark)
-			view.Frame()
-			effectiveDark := theme == "dark" || theme == "system" && systemDark
-			image := view.Image()
-			for i, name := range []string{"lmd 浅色预览", "lmd 深色预览"} {
-				r, found := view.Find(name)
-				if !found || r.W <= 0 || r.H < 340 {
-					t.Fatalf("%s 系统深色=%v：预览尺寸不符：%s %+v", theme, systemDark, name, r)
-				}
-				// 取顶边中点，避开圆角和正文；未选中卡片应直接显示填充。
-				want := settingsColors(i == 1).fill
-				if (i == 1) == effectiveDark {
-					want = settingsColors(effectiveDark).accent
-				}
-				got := image.RGBAAt(int(r.X+r.W/2), int(r.Y+1))
-				if got.R != want.R || got.G != want.G || got.B != want.B || got.A != want.A {
-					t.Fatalf("%s 系统深色=%v：%s 顶边颜色=%v，预期=%v", theme, systemDark, name, got, want)
-				}
-			}
-		}
 	}
 }
 

@@ -321,10 +321,10 @@ func TestNativeViewShowsFindAndSettings(t *testing.T) {
 	if err := view.ChooseMenuItem("设置"); err != nil {
 		t.Fatal(err)
 	}
-	if err := view.Click("外观"); err != nil {
+	if err := view.Click("通用"); err != nil {
 		t.Fatal(err)
 	}
-	if !view.HasText("跟随系统") || !view.HasText("lmd 深色") {
+	if !view.HasText("跟随系统") || !view.HasText("外观模式") {
 		t.Fatal("设置没有出现主题选项")
 	}
 	if err := view.Click("浅色"); err != nil {
