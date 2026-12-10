@@ -290,7 +290,7 @@ func (a *nativeApp) viewSettingsExport(p settingsPalette) {
 	settingsGroup(p, "导出主题", func() {
 		settingsRow(p, "排版主题", "除“跟随应用”外，其他主题均独立于编辑器深浅色。", func() {
 			at := indexOf(themeIDs, cfg.Theme)
-			settingsSelect(p, "导出主题", themeLabels[at], scaled(168), themeLabels, func(i int) {
+			settingsSelect(p, "导出主题", themeLabels[at], 168, themeLabels, func(i int) {
 				a.changeSettings(func(s *nativeSettings) { s.Export.Theme = themeIDs[i] })
 			})
 		})
@@ -392,17 +392,16 @@ func (a *nativeApp) viewSettingsExport(p settingsPalette) {
 func (a *nativeApp) viewCustomThemeDialog() {
 	c := ui.Current()
 	ui.Dialog(a.customThemeOpenSig, func(panel ui.Element) {
-		p := settingsColors(c.Theme().Dark)
 		title := "新建自定义导出主题"
 		if a.customThemeEditID != "" {
 			title = "编辑自定义导出主题"
 		}
 		ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(scaledNum(20)))
-		ui.Text("颜色请填写十六进制色值（如 #faf9f5），保存后即可用于 HTML 与 PDF 导出。").Style(style.FontSize(scaledNum(12)), style.TextColor(p.muted))
+		ui.Text("颜色请填写十六进制色值（如 #faf9f5），保存后即可用于 HTML 与 PDF 导出。").Style(style.FontSize(scaledNum(12)), style.TextColor(style.Palette.TextMuted))
 		ui.Column().Style(style.Width(460), style.Gap(10), style.Margin(6, 0)).Children(func() {
 			fieldRow := func(label, placeholder string, sig *ui.Signal[string], field *string) {
 				ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-					ui.Text(label).Style(style.FontSize(scaledNum(12)), style.TextColor(p.ink), style.Width(92), style.NoShrink(true))
+					ui.Text(label).Style(style.FontSize(scaledNum(12)), style.TextColor(style.Palette.Text), style.Width(92), style.NoShrink(true))
 					ui.TextInput(sig).Placeholder(placeholder).OnChange(func() {
 						*field = sig.Peek()
 					}).Label(label).Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0))
@@ -474,7 +473,7 @@ func (a *nativeApp) viewExportDialog() {
 			ui.Column().Style(style.Width(460), style.Gap(8), style.Margin(6, 0)).Children(func() {
 				settingsRow(p, "导出主题", "", func() {
 					at := indexOf(themeIDs, a.exportDraft.Theme)
-					settingsSelect(p, "弹窗导出主题", themeLabels[at], scaled(176), themeLabels, func(i int) {
+					settingsSelect(p, "弹窗导出主题", themeLabels[at], 176, themeLabels, func(i int) {
 						a.exportDraft.Theme = themeIDs[i]
 						a.notify()
 					})

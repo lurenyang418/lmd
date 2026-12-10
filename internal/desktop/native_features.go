@@ -267,6 +267,7 @@ func (a *nativeApp) toggleSource() {
 		a.connectEditor(fresh)
 		if a.assets != nil {
 			fresh.SetReadPicture(imageReader(a.assets, tab.id))
+			a.attachPasteImage(fresh, tab.id)
 		}
 		tab.editor = fresh
 	} else {

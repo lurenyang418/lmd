@@ -40,8 +40,8 @@ func TestReadingModeBlocksEditsAndKeepsFind(t *testing.T) {
 	}
 	app.findQuery, app.replaceText = "正文", "替换"
 	app.runFind()
-	if len(editor.finds) != 1 || app.findNote != "已定位" {
-		t.Fatal("阅读模式应保留查找")
+	if len(editor.finds) != 1 || app.findNote != "1 / 2" {
+		t.Fatalf("阅读模式应保留查找：%v %q", editor.finds, app.findNote)
 	}
 	app.runReplace(true)
 	if editor.text != "正文 正文" {

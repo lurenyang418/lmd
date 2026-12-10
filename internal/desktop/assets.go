@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/egoist/mygo"
 	"leafmark/internal/assets"
@@ -95,4 +96,14 @@ func (a *Assets) importImage(ctx context.Context, win *mygo.Window, id string) (
 		return nil, err
 	}
 	return assets.ImportImage(doc.Path, paths[0])
+}
+
+// SaveClipboardImage 把剪贴板里的图片保存到文档附件目录；未保存文档时返回 DataURI。
+func (a *Assets) SaveClipboardImage(id string, raw []byte) (*assets.ImportResult, error) {
+	doc, err := a.document(id)
+	if err != nil {
+		return nil, err
+	}
+	stem := "paste-" + time.Now().Format("20060102-150405")
+	return assets.SaveImageBytes(doc.Path, stem, raw)
 }

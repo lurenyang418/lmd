@@ -91,6 +91,7 @@ type Editor struct {
 	bounds         ui.Rect      // 最近一帧 Scroll 元素在父容器中的矩形
 	collapsed      map[int]bool // details 容器的视图折叠，不写入文档
 	collapseRev    uint64       // 折叠状态版本号，供排版缓存失效
+	pasteImage     func([]byte) (string, bool)
 }
 
 // New 用 Markdown 创建一个编辑器。
@@ -158,6 +159,11 @@ func (e *Editor) SetReadImage(fn func(string) *ui.Bitmap) {
 
 // ImageReady 报告某个图片地址是否已经取得可绘制的图片。
 func (e *Editor) ImageReady(url string) bool { return e.images[url] != nil }
+
+// SetPasteImage 设置剪贴板粘贴图片时的处理回调，返回要插入的 Markdown 图片语法。
+func (e *Editor) SetPasteImage(fn func([]byte) (string, bool)) {
+	e.pasteImage = fn
+}
 
 // SetReadPicture 设置能返回矢量图的授权读取回调，与 SetReadImage 二选一。
 func (e *Editor) SetReadPicture(fn func(string) *Picture) {

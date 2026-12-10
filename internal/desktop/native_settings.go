@@ -344,7 +344,7 @@ func settingsRow(p settingsPalette, label, description string, control func()) {
 
 // settingsSelect 是下拉选择：外观是一枚带箭头的按钮，点开后用系统菜单选值。
 func settingsSelect(p settingsPalette, label, current string, width float32, options []string, pick func(i int)) {
-	b := ui.ButtonBase().Style(style.Width(width), style.Height(scaledPx(30)), style.NoShrink(true), style.Radius(10), style.Background(p.fillStrong), style.Padding(0, 9, 0, 10), style.Gap(6), style.Cursor(style.CursorPointer)).Label("选择" + label)
+	b := ui.ButtonBase().Style(style.Width(scaledPx(width)), style.Height(scaledPx(30)), style.NoShrink(true), style.Radius(10), style.Background(p.fillStrong), style.Padding(0, 9, 0, 10), style.Gap(6), style.Cursor(style.CursorPointer)).Label("选择" + label)
 	b.Children(func() {
 		ui.Text(current).Style(style.FontSize(scaledNum(12)), style.TextColor(p.ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 		ui.Icon(nativeIcons["chevron-down"]).Style(style.Width(scaledPx(14)), style.Height(scaledPx(14)), style.NoShrink(true), style.TextColor(p.muted))
@@ -409,6 +409,7 @@ func settingsToggle(p settingsPalette, label string, on bool, toggle func(bool))
 		style.Radius(10),
 		style.Cursor(style.CursorPointer),
 		style.Background(track),
+		ui.Animate(uiColorTransition),
 	).Label("切换" + label)
 	b.OnChange(func() {
 		toggle(sig.Peek())
@@ -475,6 +476,7 @@ func settingsIconFilled(p settingsPalette, icon, label, tip string) ui.Element {
 		style.Background(p.fillStrong),
 		style.TextColor(p.muted),
 		style.Cursor(style.CursorPointer),
+		ui.Animate(uiColorTransition),
 		style.Hover(style.Background(p.fill), style.TextColor(p.ink)),
 	).Label(label).Tooltip(tip)
 	b.Children(func() {
@@ -631,7 +633,7 @@ func (a *nativeApp) viewSettingsEditor() {
 					if current == "" {
 						current = strconv.FormatFloat(float64(a.settings.LineHeight), 'f', -1, 32)
 					}
-					settingsSelect(p, "行高", current, scaled(105), settingsLineHeightLabels, func(i int) {
+					settingsSelect(p, "行高", current, 105, settingsLineHeightLabels, func(i int) {
 						a.changeSettings(func(s *nativeSettings) { s.LineHeight = settingsLineHeightValues[i] })
 					})
 				})
@@ -829,16 +831,18 @@ func (a *nativeApp) viewShortcutHelpDialog() {
 			})
 		})
 		ui.Row().Style(style.Width(500), style.Gap(8), style.Align(style.Center), style.Padding(8, 0, 0, 0)).Children(func() {
-			p := settingsColors(c.Theme().Dark)
-			settingsLink(p, "前往快捷键设置").OnClick(func() {
-				a.shortcutHelpOpen = false
-				a.settingsOn, a.settingsSection = true, "shortcuts"
-				a.notify()
-			})
-			ui.Spacer()
-			settingsFilled(p, "关闭").OnClick(func() {
-				a.shortcutHelpOpen = false
-				a.notify()
+			ui.Dynamic(func() {
+				p := settingsColors(c.Theme().Dark)
+				settingsLink(p, "前往快捷键设置").OnClick(func() {
+					a.shortcutHelpOpen = false
+					a.settingsOn, a.settingsSection = true, "shortcuts"
+					a.notify()
+				})
+				ui.Spacer()
+				settingsFilled(p, "关闭").OnClick(func() {
+					a.shortcutHelpOpen = false
+					a.notify()
+				})
 			})
 		})
 	})
@@ -1141,24 +1145,26 @@ func (a *nativeApp) viewUpdateDialog() {
 		if a.updates == nil {
 			return
 		}
-		p := settingsColors(c.Theme().Dark)
 		status := a.updates.Status()
 		version := status.Version
 		if version == "" {
 			version = "开发版"
 		}
-		notes := status.Notes
-		if notes == "" {
-			notes = "此版本未提供更新日志。"
-		}
 		ui.Text("发现新版本 "+status.Available).Style(style.FontWeight(style.Bold), style.FontSize(scaledNum(18)))
-		ui.Text("当前版本："+version).Style(style.FontSize(scaledNum(12)), style.TextColor(p.muted))
+		ui.Text("当前版本："+version).Style(style.FontSize(scaledNum(12)), style.TextColor(style.Palette.TextMuted))
 		ui.Text("更新日志").Style(style.FontSize(scaledNum(13)), style.FontWeight(600))
-		notesBg := p.fillStrong
+		var notesBg style.Color
 		var notesScrollY, notesScrollMaxY float32
 		var notesBox ui.Element
 		notesBox = ui.ScrollView().
-			Style(style.Width(500), style.MinHeight(0), style.MaxHeight(320), style.Padding(16, 20, 22, 16), style.Radius(8), style.Background(notesBg)).
+			Style(
+				style.Width(500),
+				style.MinHeight(0),
+				style.MaxHeight(320),
+				style.Padding(16, 20, 22, 16),
+				style.Radius(8),
+				style.Background(func() style.Color { return settingsColors(c.Theme().Dark).fillStrong }),
+			).
 			TrackScroll(a.updateNotesScroll).KeepScrollbars(true).
 			DrawOver(func(painter *ui.Painter, r ui.Rect) {
 				drawScrollFade(painter, r, 8, notesBg, notesScrollY, notesScrollMaxY, 14)
@@ -1175,12 +1181,13 @@ func (a *nativeApp) viewUpdateDialog() {
 			})
 		})
 		ui.Effect(func() {
+			notesBg = settingsColors(c.Theme().Dark).fillStrong
 			if a.updateNotesScroll != nil {
 				notesScrollY = a.updateNotesScroll.Y()
 				notesScrollMaxY = a.updateNotesScroll.MaxY()
-				if notesBox.Valid() {
-					notesBox.Repaint()
-				}
+			}
+			if notesBox.Valid() {
+				notesBox.Repaint()
 			}
 		})
 		ui.Dynamic(func() {

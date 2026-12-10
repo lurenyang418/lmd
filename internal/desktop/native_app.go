@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -276,11 +278,14 @@ type nativeApp struct {
 	shortcutHelpQuerySig *ui.Signal[string]
 	paletteOpenSig       *ui.Signal[bool]
 	paletteQuerySig      *ui.Signal[string]
+	quickOpenSig         *ui.Signal[bool]
+	quickQuerySig        *ui.Signal[string]
 	updateOpenSig        *ui.Signal[bool]
 	fontLabelSig         *ui.Signal[string]
 	fontOptionsSig       *ui.Signal[[]string]
 
 	tabs          []*nativeTab
+	closedTabs    []string // 最近关闭的磁盘文档路径栈，供 Mod+Shift+T 恢复
 	current       int
 	visibleTabID  string // 仅在切换标签时滚动定位，允许用户自由横向浏览。
 	tabScroll     *ui.ScrollState
@@ -314,6 +319,7 @@ type nativeApp struct {
 	findOn           bool
 	findQuery        string
 	findNote         string
+	findCase         bool
 	replaceText      string
 	findFocusReplace bool
 	reading          bool
@@ -386,6 +392,9 @@ type nativeApp struct {
 	paletteOpen  bool
 	paletteQuery string
 	paletteIndex int
+	quickOpen    bool
+	quickQuery   string
+	quickIndex   int
 
 	// 设置页的临时状态。
 	updateNote          string
@@ -458,6 +467,8 @@ func (a *nativeApp) ensureSignals() {
 	a.shortcutHelpQuerySig = ui.NewSignal(a.shortcutHelpQuery)
 	a.paletteOpenSig = ui.NewSignal(a.paletteOpen)
 	a.paletteQuerySig = ui.NewSignal(a.paletteQuery)
+	a.quickOpenSig = ui.NewSignal(a.quickOpen)
+	a.quickQuerySig = ui.NewSignal(a.quickQuery)
 	a.updateOpenSig = ui.NewSignal(a.updateOpen)
 	a.fontLabelSig = ui.NewSignal(fontDisplayLabel(a.settings.Font))
 	a.fontOptionsSig = ui.NewSignalFunc(buildFontOptions(a.settings.Font, a.systemFonts), slices.Equal)
@@ -514,6 +525,8 @@ func (a *nativeApp) syncSignals() {
 	setIfChanged(a.shortcutHelpQuerySig, a.shortcutHelpQuery)
 	setIfChanged(a.paletteOpenSig, a.paletteOpen)
 	setIfChanged(a.paletteQuerySig, a.paletteQuery)
+	setIfChanged(a.quickOpenSig, a.quickOpen)
+	setIfChanged(a.quickQuerySig, a.quickQuery)
 	setIfChanged(a.updateOpenSig, a.updateOpen)
 	setIfChanged(a.fontLabelSig, fontDisplayLabel(a.settings.Font))
 	if a.fontOptionsSig != nil {
@@ -629,6 +642,7 @@ func (a *nativeApp) adopt(doc documents.Document, markdown string) {
 		id := doc.ID
 		assets := a.assets
 		editor.SetReadPicture(imageReader(assets, id))
+		a.attachPasteImage(editor, id)
 	}
 	a.syncEditor(a.active())
 	a.seenText[doc.ID] = markdown
@@ -653,12 +667,42 @@ func (a *nativeApp) replaceEditor(id, markdown string) {
 	a.connectEditor(fresh)
 	if a.assets != nil {
 		fresh.SetReadPicture(imageReader(a.assets, id))
+		a.attachPasteImage(fresh, id)
 	}
 	tab.editor = fresh
 	delete(a.seenText, id)
 	delete(a.editedAt, id)
 	a.refreshTitle()
 	a.notify()
+}
+
+func (a *nativeApp) attachPasteImage(editor documentEditor, id string) {
+	if a.assets == nil {
+		return
+	}
+	setter, ok := editor.(interface{ SetPasteImage(func([]byte) (string, bool)) })
+	if !ok {
+		return
+	}
+	store := a.assets
+	setter.SetPasteImage(func(raw []byte) (string, bool) {
+		res, err := store.SaveClipboardImage(id, raw)
+		if err != nil || res == nil {
+			if err != nil {
+				a.notice = err.Error()
+				a.notify()
+			}
+			return "", false
+		}
+		target := res.Path
+		if target == "" {
+			target = res.DataURI
+		}
+		if target == "" {
+			return "", false
+		}
+		return "![](" + target + ")", true
+	})
 }
 
 func (a *nativeApp) connectEditor(editor documentEditor) {
@@ -820,6 +864,9 @@ func (a *nativeApp) changeSettings(change func(s *nativeSettings)) {
 }
 
 func (a *nativeApp) dropTab(id string) {
+	if doc, ok := a.document(id); ok && doc.Path != "" {
+		a.recordClosedTab(doc.Path)
+	}
 	for i, tab := range a.tabs {
 		if tab.id != id {
 			continue
@@ -832,6 +879,81 @@ func (a *nativeApp) dropTab(id string) {
 			a.current = 0
 		}
 		return
+	}
+}
+
+func (a *nativeApp) recordClosedTab(path string) {
+	if path == "" {
+		return
+	}
+	out := make([]string, 0, len(a.closedTabs)+1)
+	for _, item := range a.closedTabs {
+		if item != path {
+			out = append(out, item)
+		}
+	}
+	out = append(out, path)
+	if len(out) > 20 {
+		out = out[len(out)-20:]
+	}
+	a.closedTabs = out
+}
+
+func (a *nativeApp) reopenClosedTab() {
+	for len(a.closedTabs) > 0 {
+		path := a.closedTabs[len(a.closedTabs)-1]
+		a.closedTabs = a.closedTabs[:len(a.closedTabs)-1]
+		alreadyOpen := false
+		for _, tab := range a.tabs {
+			if doc, ok := a.document(tab.id); ok && doc.Path == path {
+				alreadyOpen = true
+				break
+			}
+		}
+		if alreadyOpen {
+			continue
+		}
+		a.enqueueOpen([]string{path})
+		return
+	}
+	a.notice = "没有可恢复的已关闭标签"
+	a.notify()
+}
+
+func (a *nativeApp) selectTabShortcut(slot int) {
+	if len(a.tabs) == 0 {
+		return
+	}
+	if slot >= 8 {
+		a.selectTab(len(a.tabs) - 1)
+		return
+	}
+	if slot < len(a.tabs) {
+		a.selectTab(slot)
+	}
+}
+
+func (a *nativeApp) closeOtherTabs(keepID string) {
+	var others []string
+	for _, tab := range a.tabs {
+		if tab.id != keepID {
+			others = append(others, tab.id)
+		}
+	}
+	for _, id := range others {
+		for i, tab := range a.tabs {
+			if tab.id == id {
+				a.selectTab(i)
+				a.command("close-tab")
+				break
+			}
+		}
+	}
+	for i, tab := range a.tabs {
+		if tab.id == keepID {
+			a.selectTab(i)
+			break
+		}
 	}
 }
 
@@ -958,7 +1080,14 @@ func (a *nativeApp) command(name string) {
 		if a.paletteOpen {
 			a.paletteQuery, a.paletteIndex = "", 0
 			a.shortcutHelpOpen = false
+			a.quickOpen = false
 		}
+	case "quick-open":
+		a.toggleQuickOpen()
+		return
+	case "reopen-tab":
+		a.reopenClosedTab()
+		return
 	case "shortcut-help":
 		a.shortcutHelpOpen = !a.shortcutHelpOpen
 		if a.shortcutHelpOpen {
@@ -1150,7 +1279,40 @@ func (a *nativeApp) insertImage() {
 	}()
 }
 
+func findMatchRanges(text, query string, caseSensitive bool) [][2]int {
+	if query == "" {
+		return nil
+	}
+	hay, needle := text, query
+	if !caseSensitive {
+		hay, needle = strings.ToLower(text), strings.ToLower(query)
+	}
+	qRunes := utf8.RuneCountInString(needle)
+	if qRunes == 0 {
+		return nil
+	}
+	var out [][2]int
+	offsetBytes := 0
+	offsetRunes := 0
+	for offsetBytes < len(hay) {
+		i := strings.Index(hay[offsetBytes:], needle)
+		if i < 0 {
+			break
+		}
+		startRune := offsetRunes + utf8.RuneCountInString(hay[offsetBytes:offsetBytes+i])
+		out = append(out, [2]int{startRune, startRune + qRunes})
+		advance := i + len(needle)
+		offsetRunes = startRune + qRunes
+		offsetBytes += advance
+	}
+	return out
+}
+
 func (a *nativeApp) runFind() {
+	a.runFindDir(1)
+}
+
+func (a *nativeApp) runFindDir(dir int) {
 	tab := a.active()
 	if tab == nil || tab.editor == nil {
 		return
@@ -1160,12 +1322,55 @@ func (a *nativeApp) runFind() {
 		a.notify()
 		return
 	}
-	if tab.editor.Find(a.findQuery) {
-		a.findNote = "已定位"
+	matches := findMatchRanges(tab.editor.Text(), a.findQuery, a.findCase)
+	if dir >= 0 && !a.findCase {
+		if !tab.editor.Find(a.findQuery) {
+			a.findNote = "未找到"
+			a.notify()
+			return
+		}
+		if len(matches) == 0 {
+			a.findNote = "已定位"
+			a.notify()
+			return
+		}
+		selStart, _ := tab.editor.Selection()
+		idx := 0
+		for i, m := range matches {
+			if m[0] == selStart {
+				idx = i
+				break
+			}
+		}
+		a.findNote = fmt.Sprintf("%d / %d", idx+1, len(matches))
 		a.notify()
 		return
 	}
-	a.findNote = "未找到"
+	if len(matches) == 0 {
+		a.findNote = "未找到"
+		a.notify()
+		return
+	}
+	selStart, selEnd := tab.editor.Selection()
+	chosen := 0
+	if dir < 0 {
+		chosen = len(matches) - 1
+		for i := len(matches) - 1; i >= 0; i-- {
+			if matches[i][0] < selStart {
+				chosen = i
+				break
+			}
+		}
+	} else {
+		for i, m := range matches {
+			if m[0] >= selEnd {
+				chosen = i
+				break
+			}
+		}
+	}
+	tab.editor.SetSelection(matches[chosen][0], matches[chosen][1])
+	a.findNote = fmt.Sprintf("%d / %d", chosen+1, len(matches))
 	a.notify()
 }
 

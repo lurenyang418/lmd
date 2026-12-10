@@ -172,6 +172,7 @@ func (a *nativeApp) View() {
 	watchDialogOpen(a.shortcutOpenSig, &a.shortcutOpen, func() { a.shortcutRecording = false })
 	watchDialogOpen(a.shortcutHelpOpenSig, &a.shortcutHelpOpen, nil)
 	watchDialogOpen(a.paletteOpenSig, &a.paletteOpen, nil)
+	watchDialogOpen(a.quickOpenSig, &a.quickOpen, nil)
 	watchDialogOpen(a.updateOpenSig, &a.updateOpen, func() { a.dismissUpdate() })
 
 	a.registerShortcuts()
@@ -209,6 +210,7 @@ func (a *nativeApp) View() {
 	a.viewCustomThemeDialog()
 	a.viewShortcutHelpDialog()
 	a.viewCommandPalette()
+	a.viewQuickOpen()
 	a.viewUpdateDialog()
 }
 
@@ -383,7 +385,7 @@ func (a *nativeApp) registerShortcuts() {
 			action := item
 			ui.Shortcut(p.mods, p.key, func() {
 				// 任意模态对话框打开时屏蔽主窗口快捷键，避免输入期间误触发文档或格式操作。
-				if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen {
+				if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.quickOpen {
 					return
 				}
 				if a.paletteOpen {
@@ -411,6 +413,28 @@ func (a *nativeApp) registerShortcuts() {
 				a.command(action.command)
 			})
 		}
+		ui.Shortcut(ui.Cmd, ui.KeyP, func() {
+			if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.settingsOn {
+				return
+			}
+			a.toggleQuickOpen()
+		})
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
+			if a.anyModalOpen() || a.settingsOn {
+				return
+			}
+			a.reopenClosedTab()
+		})
+		digitKeys := [9]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
+		for slot, dk := range digitKeys {
+			idx := slot
+			ui.Shortcut(ui.Cmd, dk, func() {
+				if a.anyModalOpen() || a.settingsOn {
+					return
+				}
+				a.selectTabShortcut(idx)
+			})
+		}
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() {
 			if a.anyModalOpen() || a.settingsOn || sourceMode(a.active()) {
 				return
@@ -427,7 +451,7 @@ func (a *nativeApp) registerShortcuts() {
 }
 
 func (a *nativeApp) anyModalOpen() bool {
-	return a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.shortcutHelpOpen || a.paletteOpen
+	return a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.shortcutHelpOpen || a.paletteOpen || a.quickOpen
 }
 
 func (a *nativeApp) viewPrompt() {
@@ -452,9 +476,9 @@ func (a *nativeApp) viewPrompt() {
 			a.notify()
 		}
 		panel.OverlayShortcut(0, ui.KeyEnter, confirm)
-		ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(scaled(18)))
+		ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(scaledNum(18)))
 		if hint != "" {
-			ui.Text(hint).Style(s.FontSize(scaled(12)), s.TextColor(s.Palette.TextMuted))
+			ui.Text(hint).Style(s.FontSize(scaledNum(12)), s.TextColor(s.Palette.TextMuted))
 		}
 		ui.TextInput(a.promptTextSig).
 			OnChange(func() { a.promptText = a.promptTextSig.Peek() }).

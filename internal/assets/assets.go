@@ -289,27 +289,38 @@ func readImageBytes(f *os.File, fullDecode bool) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	format, err := validateImageBytes(raw, fullDecode)
+	if err != nil {
+		return nil, "", err
+	}
+	return raw, format, nil
+}
+
+func validateImageBytes(raw []byte, fullDecode bool) (string, error) {
+	if len(raw) == 0 {
+		return "", errors.New("图片内容为空")
+	}
 	if len(raw) > MaxImageBytes {
-		return nil, "", errors.New("图片不能超过 8 MB")
+		return "", errors.New("图片不能超过 8 MB")
 	}
 	if isSVG(raw) {
-		return raw, "svg", nil
+		return "svg", nil
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	mime := map[string]string{"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}[format]
 	if err != nil || mime == "" || config.Width <= 0 || config.Height <= 0 {
-		return nil, "", errors.New("请选择有效的 PNG、JPEG、GIF、WebP 或 SVG 图片")
+		return "", errors.New("请选择有效的 PNG、JPEG、GIF、WebP 或 SVG 图片")
 	}
 	// 先检查像素数，再实际解码，避免压缩图片造成过量内存分配。
 	if config.Width > MaxImagePixels/config.Height {
-		return nil, "", errors.New("图片像素数过大")
+		return "", errors.New("图片像素数过大")
 	}
 	if fullDecode {
 		if _, decoded, err := image.Decode(bytes.NewReader(raw)); err != nil || decoded != format {
-			return nil, "", errors.New("图片内容损坏")
+			return "", errors.New("图片内容损坏")
 		}
 	}
-	return raw, format, nil
+	return format, nil
 }
 
 func readImage(f *os.File) ([]byte, string, string, error) {
@@ -361,6 +372,25 @@ func ImportImage(documentPath, source string) (*ImportResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	name := filepath.Base(source)
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	return writeImportedImage(documentPath, stem, ext, format, raw, uri)
+}
+
+// SaveImageBytes 验证并保存剪贴板等内存图片到文档附件目录；未保存文档时仅返回 DataURI。
+func SaveImageBytes(documentPath, stem string, raw []byte) (*ImportResult, error) {
+	format, err := validateImageBytes(raw, true)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(stem) == "" {
+		stem = "image"
+	}
+	return writeImportedImage(documentPath, stem, "", format, raw, encodeDataURI(raw, format))
+}
+
+func writeImportedImage(documentPath, stem, ext, format string, raw []byte, uri string) (*ImportResult, error) {
 	result := &ImportResult{DataURI: uri}
 	if documentPath == "" {
 		return result, nil
@@ -383,16 +413,13 @@ func ImportImage(documentPath, source string) (*ImportResult, error) {
 		return nil, err
 	}
 	defer parent.Close()
-	name := filepath.Base(source)
-	ext := filepath.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
 	// 保留匹配实际格式的原文件名；伪装或缺失的扩展名按真实格式修正。
 	actualExt := strings.ToLower(ext)
 	if actualExt != "."+format && !(format == "jpeg" && actualExt == ".jpg") {
 		ext = map[string]string{"png": ".png", "jpeg": ".jpg", "gif": ".gif", "webp": ".webp", "svg": ".svg"}[format]
 	}
 	for suffix := 0; ; suffix++ {
-		name = stem + ext
+		name := stem + ext
 		if suffix > 0 {
 			name = fmt.Sprintf("%s-%d%s", stem, suffix, ext)
 		}

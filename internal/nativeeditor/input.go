@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/richtext"
 )
@@ -892,7 +893,16 @@ func (e *Editor) paste(c *ui.Context) {
 	}
 	text := c.Clipboard().Text()
 	if text == "" {
-		return
+		if e.pasteImage != nil {
+			if raw, err := c.Clipboard().Data(transfer.PNG).Read(transfer.PNG); err == nil && len(raw) > 0 {
+				if md, ok := e.pasteImage(raw); ok && md != "" {
+					text = md
+				}
+			}
+		}
+		if text == "" {
+			return
+		}
 	}
 	e.cancelCompose()
 	sel := e.doc.PasteSelection(e.selection(), text)

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -480,5 +481,34 @@ func TestFindImageDocumentDirPriorityAndSkipDir(t *testing.T) {
 	}
 	if found, ok := locate(root, "only-in-doc.png", ""); !ok || filepath.ToSlash(found) != "合集/子目录/only-in-doc.png" {
 		t.Fatalf("未设置 skipDir 时应能命中文档子目录图片：ok=%v found=%q", ok, found)
+	}
+}
+
+func TestSaveImageBytes(t *testing.T) {
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "笔记.md")
+	png := imageBytes(t, "png")
+
+	// 已保存文档应把剪贴板图片写入 assets/<文档名>/ 目录。
+	res, err := SaveImageBytes(doc, "paste-test", png)
+	if err != nil {
+		t.Fatalf("SaveImageBytes 失败：%v", err)
+	}
+	if res.Path == "" || !strings.HasPrefix(res.Path, "./assets/") || !strings.HasSuffix(res.Path, ".png") {
+		t.Fatalf("返回相对路径异常：%q", res.Path)
+	}
+	if _, err := ReadImage(doc, res.Path); err != nil {
+		t.Fatalf("保存后的图片应可被授权读取：%v", err)
+	}
+
+	// 未保存文档应返回 DataURI 且不写盘。
+	unsaved, err := SaveImageBytes("", "paste-test", png)
+	if err != nil || unsaved.Path != "" || !strings.HasPrefix(unsaved.DataURI, "data:image/png;base64,") {
+		t.Fatalf("未保存文档返回异常：%+v err=%v", unsaved, err)
+	}
+
+	// 非法字节应被拒绝。
+	if _, err := SaveImageBytes(doc, "bad", []byte("not an image")); err == nil {
+		t.Fatal("非法图片字节不应通过校验")
 	}
 }

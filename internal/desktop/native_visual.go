@@ -2,10 +2,13 @@ package desktop
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark"
@@ -48,12 +51,7 @@ const uiBaseFontSize = 16
 // uiThemeFontSize 是默认字号下界面文字的基准字号。
 const uiThemeFontSize = 12
 
-// scaled 把设计稿里的字号、文字行高和随文图标按字号设置等比缩放，整个界面的文字随设置一起变化。
-func scaled(v float32) float32 {
-	c := ui.Current()
-	return v * c.Theme().FontSize / uiThemeFontSize
-}
-
+// scaledPx 与 scaledNum 把设计稿里的字号、文字行高和随文图标按字号设置等比缩放，整个界面的文字随设置一起变化。
 func scaledPx(v float32) func() style.Length {
 	c := ui.Current()
 	return func() style.Length { return style.Px(v * c.Theme().FontSize / uiThemeFontSize) }
@@ -64,6 +62,13 @@ func scaledNum(v float32) func() float32 {
 	return func() float32 { return v * c.Theme().FontSize / uiThemeFontSize }
 }
 
+// 轻量 GPU 过渡配置：只在状态切换时插值绘制，静止后零帧开销，自动遵循系统减少动态效果设置。
+var (
+	uiColorTransition = &ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}
+	uiBarTransition   = &ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Opacity: true, Pose: true, ExitDuration: 100 * time.Millisecond}
+	uiFloatTransition = &ui.Transition{Animation: ui.Animation{Duration: 130 * time.Millisecond}, Opacity: true, Pose: true, ExitDuration: 90 * time.Millisecond}
+)
+
 func nativeIconButton(icon, label string) ui.Element {
 	b := ui.ButtonBase().Style(
 		style.Width(28),
@@ -71,6 +76,7 @@ func nativeIconButton(icon, label string) ui.Element {
 		style.Radius(10),
 		style.TextColor(style.Palette.TextMuted),
 		style.Cursor(style.CursorPointer),
+		ui.Animate(uiColorTransition),
 		style.Hover(style.Background(style.Palette.Surface), style.TextColor(style.Palette.Text)),
 	).Label(label).Tooltip(label)
 	b.Children(func() { ui.Icon(nativeIcons[icon]).Style(style.Width(16), style.Height(16)) })
@@ -85,6 +91,7 @@ func nativeCloseButton(label string) ui.Element {
 		style.Radius(6),
 		style.TextColor(style.Palette.TextMuted),
 		style.Cursor(style.CursorPointer),
+		ui.Animate(uiColorTransition),
 		style.Hover(style.Background(style.Palette.Border), style.TextColor(style.Palette.Text)),
 	).Label(label)
 	b.Children(func() { ui.Icon(nativeIcons["x"]).Style(style.Width(11), style.Height(11)) })
@@ -296,6 +303,43 @@ func (a *nativeApp) viewTabs() {
 						})
 						b.OnClick(func() {
 							a.selectTab(index)
+						})
+						b.OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress && ev.Button == 1 {
+								a.selectTab(index)
+								a.command("close-tab")
+							}
+						})
+						tabPath := doc.Path
+						tabID := curTab.id
+						row.ContextMenu(func(m *ui.Menu) {
+							m.Item("关闭标签").OnClick(func() {
+								a.selectTab(index)
+								a.command("close-tab")
+							})
+							other := m.Item("关闭其他标签").OnClick(func() {
+								a.closeOtherTabs(tabID)
+							})
+							if len(a.tabs) <= 1 {
+								other.Disabled(true)
+							}
+							if tabPath != "" {
+								m.Separator()
+								m.Item("复制文件路径").OnClick(func() {
+									mygo.Clipboard.WriteText(tabPath)
+									a.notice = "已复制文件路径"
+									a.notify()
+								})
+								revealLabel := "在文件夹中显示"
+								if runtime.GOOS == "darwin" {
+									revealLabel = "在访达中显示"
+								} else if runtime.GOOS == "windows" {
+									revealLabel = "在资源管理器中显示"
+								}
+								m.Item(revealLabel).OnClick(func() {
+									mygo.Shell.ShowItemInFolder(tabPath)
+								})
+							}
 						})
 						nativeCloseButton("关闭 " + name).OnClick(func() {
 							a.selectTab(index)
@@ -888,6 +932,13 @@ func (a *nativeApp) viewEditor() {
 		ui.Show(a.findOnSig, func() {
 			a.viewFind()
 		})
+		ui.Show(func() bool {
+			_ = a.uiRev.Get()
+			tab := a.active()
+			return tab != nil && a.conflicts[tab.id]
+		}, func() {
+			a.viewConflictBanner()
+		})
 		ui.DynamicOn(a.editorKeySig.Get, func(key nativeEditorKey) {
 			if key.ed == nil {
 				ui.Text("没有打开的文档").Style(style.Padding(24))
@@ -956,6 +1007,9 @@ func (a *nativeApp) viewFormatBar(editor documentEditor) {
 		style.Radius(9),
 		style.Background(bg),
 		style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: shadow}),
+		ui.Animate(uiFloatTransition),
+		style.Enter(style.Opacity(0), style.Y(6)),
+		style.Exit(style.Opacity(0), style.Y(4)),
 	).Label("格式工具栏")
 	bar.Children(func() {
 		for _, item := range nativeFormatBar {
@@ -971,22 +1025,93 @@ func (a *nativeApp) viewFormatBar(editor documentEditor) {
 	})
 }
 
+func (a *nativeApp) viewConflictBanner() {
+	ui.Row().Style(
+		style.Padding(6, 16),
+		style.Gap(10),
+		style.Align(style.Center),
+		style.Background(style.Palette.Surface),
+		ui.Animate(uiBarTransition),
+		style.Enter(style.Opacity(0), style.Y(-6)),
+		style.Exit(style.Opacity(0), style.Y(-4)),
+	).Label("文件冲突提示").Children(func() {
+		ui.Text("磁盘文件已被外部修改，当前标签有未保存改动。").Style(style.FontSize(scaledNum(12)), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
+		nativeTextButton("重新加载").OnClick(func() {
+			a.reloadActive(true)
+		})
+		nativeTextButton("另存为").OnClick(func() {
+			a.command("save-as")
+		})
+		nativeIconButton("x", "忽略冲突提示").OnClick(func() {
+			if tab := a.active(); tab != nil {
+				delete(a.conflicts, tab.id)
+				a.notify()
+			}
+		})
+	})
+}
+
 func (a *nativeApp) viewFind() {
-	ui.Row().Style(style.Padding(4, 12), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Surface)).Children(func() {
-		ui.SearchField(a.findQuerySig).
+	ui.Row().Style(
+		style.Padding(4, 12),
+		style.Gap(6),
+		style.Align(style.Center),
+		style.Background(style.Palette.Surface),
+		ui.Animate(uiBarTransition),
+		style.Enter(style.Opacity(0), style.Y(-6)),
+		style.Exit(style.Opacity(0), style.Y(-4)),
+	).Children(func() {
+		searchField := ui.SearchField(a.findQuerySig).
 			OnChange(func() {
 				a.findQuery = a.findQuerySig.Peek()
 				a.runFind()
 			}).
 			OnSubmit(func() {
 				a.findQuery = a.findQuerySig.Peek()
-				a.runFind()
+				a.runFindDir(1)
 			}).
-			Label("查找").
-			Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0), style.BorderWidth(0), style.Radius(8), style.Background(style.Palette.Background))
-		nativeIconButton("chevron-down", "下一个").OnClick(func() {
+			Label("查找")
+		searchField.Style(style.Height(scaledPx(30)), style.Grow(1), style.MinWidth(0), style.BorderWidth(0), style.Radius(8), style.Background(style.Palette.Background))
+		searchField.OnKey(func(k ui.KeyEvent) bool {
+			if k.Key == ui.KeyEnter && k.Mods == ui.Shift {
+				a.findQuery = a.findQuerySig.Peek()
+				a.runFindDir(-1)
+				return true
+			}
+			return false
+		})
+		caseBtn := ui.ButtonBase().Style(
+			style.Width(scaledPx(26)),
+			style.Height(scaledPx(26)),
+			style.NoShrink(true),
+			style.Radius(7),
+			style.Cursor(style.CursorPointer),
+			style.Dynamic(func() style.Attr {
+				_ = a.uiRev.Get()
+				if a.findCase {
+					return style.Of(style.Background(style.Palette.Accent.Alpha(.15)), style.TextColor(style.Palette.Accent))
+				}
+				return style.Of(style.TextColor(style.Palette.TextMuted), style.Hover(style.Background(style.Palette.Background), style.TextColor(style.Palette.Text)))
+			}),
+		).Label("区分大小写").Tooltip("区分大小写")
+		caseBtn.Children(func() {
+			ui.Text("Aa").Style(style.FontSize(scaledNum(11)), style.FontWeight(600))
+		})
+		caseBtn.OnClick(func() {
+			a.findCase = !a.findCase
 			a.findQuery = a.findQuerySig.Peek()
 			a.runFind()
+		})
+		ui.Show(func() bool { _ = a.uiRev.Get(); return a.findNote != "" }, func() {
+			ui.Text(func() string { _ = a.uiRev.Get(); return a.findNote }).Style(style.FontSize(scaledNum(11)), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		})
+		nativeIconButton("chevron-up", "上一个").OnClick(func() {
+			a.findQuery = a.findQuerySig.Peek()
+			a.runFindDir(-1)
+		})
+		nativeIconButton("chevron-down", "下一个").OnClick(func() {
+			a.findQuery = a.findQuerySig.Peek()
+			a.runFindDir(1)
 		})
 		// 替换框是文本输入，保持文本光标；阅读模式下不能替换，也不暗示可点击。
 		replaceField := ui.TextInput(a.replaceTextSig).
@@ -1016,9 +1141,6 @@ func (a *nativeApp) viewFind() {
 		}
 		replace("替换", false)
 		replace("全部替换", true)
-		ui.Show(func() bool { _ = a.uiRev.Get(); return a.findNote != "" }, func() {
-			ui.Text(func() string { _ = a.uiRev.Get(); return a.findNote }).Style(style.FontSize(scaledNum(11)), style.TextColor(style.Palette.TextMuted))
-		})
 		nativeIconButton("x", "关闭查找").OnClick(func() {
 			a.findOn = false
 			a.notify()
@@ -1111,6 +1233,7 @@ func (a *nativeApp) viewStatus() {
 					style.Radius(6),
 					style.TextColor(toggleColor),
 					style.Cursor(style.CursorPointer),
+					ui.Animate(uiColorTransition),
 					style.Hover(style.Background(style.Palette.Surface), style.TextColor(style.Palette.Text)),
 				).Label("切换原位编辑与源码").Tooltip(tip)
 				toggle.Children(func() {
@@ -1153,6 +1276,7 @@ var nativeIcons = map[string]*ui.SVG{
 	"settings":           ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>`)),
 	"folder":             ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`)),
 	"chevron-right":      ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`)),
+	"chevron-up":         ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`)),
 	"chevron-down":       ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`)),
 	"search":             ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>`)),
 	"bold":               ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/></svg>`)),

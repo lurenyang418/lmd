@@ -139,3 +139,81 @@ func TestP2CommandPaletteSearchKeyboardAndModes(t *testing.T) {
 		t.Fatalf("通过命令面板打开导出设置失败：settings=%v section=%q", app.settingsOn, app.settingsSection)
 	}
 }
+
+func TestQuickOpenTabShortcutsFindAndConflictBanner(t *testing.T) {
+	app, _ := newTestApp(t)
+	useStubEditors(t)
+	doc1 := app.files.Current()
+	app.adopt(doc1, "Alpha alpha ALPHA")
+	doc2 := app.files.store.New("第二篇.md", "内容二")
+	app.adopt(doc2, doc2.Content)
+	doc3 := app.files.store.New("第三篇.md", "内容三")
+	app.adopt(doc3, doc3.Content)
+
+	view := ui.NewTester(app.View, 1100, 760)
+	view.Frame()
+
+	// Cmd+1 / Cmd+9 切换标签。
+	view.Key(ui.Cmd, ui.Key1)
+	view.Frame()
+	if app.current != 0 {
+		t.Fatalf("Cmd+1 应切到第一个标签：got %d", app.current)
+	}
+	view.Key(ui.Cmd, ui.Key9)
+	view.Frame()
+	if app.current != 2 {
+		t.Fatalf("Cmd+9 应切到最后一个标签：got %d", app.current)
+	}
+
+	// Cmd+P 快速打开并回车切回第一个文档。
+	view.Key(ui.Cmd, ui.KeyP)
+	view.Frame()
+	if !app.quickOpen || !view.HasText("快速打开") {
+		t.Fatalf("Cmd+P 应打开快速打开面板：open=%v", app.quickOpen)
+	}
+	app.quickQuery = doc1.Name
+	app.notify()
+	view.Frame()
+	view.Key(0, ui.KeyEnter)
+	view.Frame()
+	if app.quickOpen || app.current != 0 {
+		t.Fatalf("快速打开应切到目标标签：open=%v current=%d", app.quickOpen, app.current)
+	}
+
+	// 查找栏：区分大小写 + 上一个/下一个 + 匹配计数。
+	app.tabs[0].editor.(*stubEditor).findHit = true
+	app.findOn = true
+	app.findQuery = "alpha"
+	app.notify()
+	view.Frame()
+	app.runFind()
+	if app.findNote != "1 / 3" {
+		t.Fatalf("不区分大小写应命中 3 处：got %q", app.findNote)
+	}
+	app.runFindDir(-1)
+	if app.findNote != "3 / 3" {
+		t.Fatalf("上一个应回绕到第 3 处：got %q", app.findNote)
+	}
+	if err := view.Click("区分大小写"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !app.findCase || app.findNote != "1 / 1" {
+		t.Fatalf("区分大小写后应只命中 1 处：case=%v note=%q", app.findCase, app.findNote)
+	}
+
+	// 外部冲突横幅展示与忽略。
+	app.conflicts[doc1.ID] = true
+	app.notify()
+	view.Frame()
+	if !view.HasText("磁盘文件已被外部修改，当前标签有未保存改动。") {
+		t.Fatal("存在冲突时应显示顶部冲突提示横幅")
+	}
+	if err := view.Click("忽略冲突提示"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if app.conflicts[doc1.ID] {
+		t.Fatal("点击忽略后应清除冲突提示")
+	}
+}
