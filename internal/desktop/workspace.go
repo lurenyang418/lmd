@@ -19,7 +19,11 @@ type Workspace struct {
 
 func NewWorkspace() *Workspace { return &Workspace{} }
 func (w *Workspace) backend() (*workspace.Store, error) {
-	w.once.Do(func() { w.store, w.err = workspace.New() })
+	w.once.Do(func() {
+		if w.store == nil {
+			w.store, w.err = workspace.New()
+		}
+	})
 	return w.store, w.err
 }
 func (w *Workspace) Current() (workspace.State, error) {
@@ -55,6 +59,13 @@ func (w *Workspace) Tree() ([]workspace.Node, error) {
 		return nil, err
 	}
 	return s.Tree()
+}
+func (w *Workspace) Search(query string, limit int) ([]workspace.SearchMatch, error) {
+	s, err := w.backend()
+	if err != nil {
+		return nil, err
+	}
+	return s.Search(query, limit)
 }
 func (w *Workspace) OpenDocument(relative string) (*workspace.Document, error) {
 	s, err := w.backend()

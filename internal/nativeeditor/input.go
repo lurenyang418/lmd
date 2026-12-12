@@ -3,6 +3,7 @@ package nativeeditor
 import (
 	"runtime"
 	"sort"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -203,6 +204,9 @@ func (e *Editor) handlePointerDown(x, y float32, button, clicks int, mods ui.Mod
 		e.pressHot = h
 	}
 	off := e.lay.hit(x, y)
+	if clicks == 2 && e.requestImagePreview(x, y) {
+		return true
+	}
 	if clicks == 2 && e.requestRawEdit(off) {
 		return true
 	}
@@ -842,12 +846,81 @@ func (e *Editor) deleteForward(word bool) {
 
 func (e *Editor) split() { e.cancelCompose(); e.replaceSelection("\n") }
 
+var selectionWrapPairs = map[rune]rune{
+	'"': '"', '\'': '\'', '(': ')', '[': ']', '{': '}',
+	'“': '”', '「': '」', '《': '》', '（': '）', '【': '】',
+}
+
+var sourceWrapPairs = map[rune]rune{
+	'`': '`', '*': '*', '_': '_', '~': '~',
+}
+
 func (e *Editor) insertText(text string) {
 	if text == "" {
 		return
 	}
+	wasComposing := e.compose != ""
 	e.cancelCompose()
+	if !wasComposing && e.tryWrapSelection(text) {
+		return
+	}
 	e.replaceSelection(text)
+}
+
+func (e *Editor) tryWrapSelection(text string) bool {
+	if e.readOnly || e.anchor == e.focus {
+		return false
+	}
+	r, size := utf8.DecodeRuneInString(text)
+	if size != len(text) {
+		return false
+	}
+	sel := e.selection()
+	inCodeBlock := false
+	if !e.sourceMode && r == '`' {
+		// 原位编辑模式下选区按反引号直接切换行内代码（代码块内走字面包裹）。
+		bi := e.doc.BlockIndexAt(sel.Start)
+		blocks := e.doc.Blocks()
+		if bi >= 0 && bi < len(blocks) {
+			if blocks[bi].Kind == richtext.Code {
+				inCodeBlock = true
+			} else {
+				e.Format("code")
+				return true
+			}
+		}
+	}
+	closeRune, ok := selectionWrapPairs[r]
+	if !ok && (e.sourceMode || inCodeBlock) {
+		closeRune, ok = sourceWrapPairs[r]
+	}
+	if !ok {
+		return false
+	}
+	if !e.sourceMode && !e.doc.EditableSpan(sel.Start, sel.End) {
+		return false
+	}
+	runes := []rune(e.doc.Text())
+	if sel.Start < 0 || sel.End > len(runes) || sel.Start >= sel.End {
+		return false
+	}
+	inner := string(runes[sel.Start:sel.End])
+	if !e.sourceMode && strings.ContainsRune(inner, '\n') {
+		return false
+	}
+	innerLen := sel.End - sel.Start
+	rev := e.doc.Revision()
+	e.doc.Replace(sel, string(r)+inner+string(closeRune))
+	// 包裹后保持内部选区，便于连续嵌套包裹或直接替换。
+	e.anchor = sel.Start + 1
+	e.focus = sel.Start + 1 + innerLen
+	e.pending = 0
+	e.hasGoalX = false
+	if e.doc.Revision() != rev {
+		e.dirty = true
+	}
+	e.reveal = true
+	return true
 }
 
 func (e *Editor) replaceSelection(text string) {

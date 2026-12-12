@@ -29,6 +29,7 @@ var ErrInvalidPath = errors.New("图片路径必须位于文档目录内，且�
 type ImportResult struct {
 	Path    string `json:"path"`
 	DataURI string `json:"dataURI"`
+	Warning string `json:"warning,omitempty"`
 }
 
 // ReadImage 的文档路径只能由调用方从已打开文档的授权记录取得。

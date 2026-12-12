@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	mygostyle "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/diagram"
 	"leafmark/internal/exporttheme"
@@ -881,6 +882,80 @@ func (a *nativeApp) exportMarkdown() {
 			err = a.files.store.ExportCopy(id, content, target)
 		}
 		a.exportDone(target, err)
+	}()
+}
+
+// buildRichCopyHTML 把导出的 HTML 正文内联主题样式，适配微信公众号、飞书、知乎与邮件粘贴。
+func buildRichCopyHTML(body string, theme exporttheme.Theme, cfg exporttheme.Config) string {
+	fontSize := cfg.Normalized().FontSize
+	if fontSize <= 0 {
+		fontSize = 16
+	}
+	lineHeight := theme.LineHeight
+	if lineHeight <= 0 {
+		lineHeight = 1.75
+	}
+	headingColor := theme.Heading
+	if headingColor == "" {
+		headingColor = theme.Ink
+	}
+	codeBG := theme.CodeSurface
+	if codeBG == "" {
+		codeBG = theme.Surface
+	}
+	preStyle := fmt.Sprintf(`margin:14px 0;padding:12px 14px;background:%s;color:%s;border-radius:8px;overflow-x:auto;font-family:%s;font-size:%.0fpx;line-height:1.6;`, codeBG, theme.Ink, theme.CodeFont, max(12, fontSize-2))
+	thBase := fmt.Sprintf(`padding:8px 10px;border-bottom:1.5px solid %s;background:%s;color:%s;font-weight:600;`, theme.Border, theme.Surface, headingColor)
+	tdBase := fmt.Sprintf(`padding:8px 10px;border-bottom:1px solid %s;color:%s;`, theme.Border, theme.Ink)
+	r := strings.NewReplacer(
+		"<h1>", fmt.Sprintf(`<h1 style="margin:24px 0 14px;font-size:%.0fpx;font-weight:700;line-height:1.35;color:%s;">`, fontSize*1.65, headingColor),
+		"<h2>", fmt.Sprintf(`<h2 style="margin:22px 0 12px;font-size:%.0fpx;font-weight:700;line-height:1.4;color:%s;">`, fontSize*1.35, headingColor),
+		"<h3>", fmt.Sprintf(`<h3 style="margin:18px 0 10px;font-size:%.0fpx;font-weight:600;line-height:1.45;color:%s;">`, fontSize*1.15, headingColor),
+		"<p>", fmt.Sprintf(`<p style="margin:0 0 14px;line-height:%.2f;color:%s;">`, lineHeight, theme.Ink),
+		"<blockquote>", fmt.Sprintf(`<blockquote style="margin:14px 0;padding:10px 14px;border-left:3px solid %s;background:%s;color:%s;border-radius:6px;">`, theme.Border, theme.Surface, theme.Muted),
+		"<pre><code>", fmt.Sprintf(`<pre style="%s"><code style="background:transparent;padding:0;font-family:inherit;font-size:inherit;">`, preStyle),
+		"<pre><code ", fmt.Sprintf(`<pre style="%s"><code style="background:transparent;padding:0;font-family:inherit;font-size:inherit;" `, preStyle),
+		"<pre>", fmt.Sprintf(`<pre style="%s">`, preStyle),
+		"<code>", fmt.Sprintf(`<code style="padding:2px 5px;background:%s;border-radius:4px;font-family:%s;font-size:0.9em;">`, codeBG, theme.CodeFont),
+		"<table>", fmt.Sprintf(`<table style="width:100%%;border-collapse:collapse;margin:14px 0;font-size:%.0fpx;">`, max(13, fontSize-1)),
+		`<th style="`, fmt.Sprintf(`<th style="%s`, thBase),
+		"<th>", fmt.Sprintf(`<th style="%stext-align:left;">`, thBase),
+		`<td style="`, fmt.Sprintf(`<td style="%s`, tdBase),
+		"<td>", fmt.Sprintf(`<td style="%s">`, tdBase),
+		"<hr>", fmt.Sprintf(`<hr style="border:none;border-top:1px solid %s;margin:20px 0;">`, theme.Border),
+		"<hr/>", fmt.Sprintf(`<hr style="border:none;border-top:1px solid %s;margin:20px 0;"/>`, theme.Border),
+		"<a ", fmt.Sprintf(`<a style="color:%s;text-decoration:underline;" `, theme.Accent),
+		"<img ", `<img style="max-width:100%;height:auto;border-radius:6px;" `,
+	)
+	styled := r.Replace(body)
+	return fmt.Sprintf(
+		`<section style="font-family:%s;font-size:%.0fpx;line-height:%.2f;color:%s;background:%s;padding:4px 0;">%s</section>`,
+		theme.BodyFont, fontSize, lineHeight, theme.Ink, theme.Paper, styled,
+	)
+}
+
+func (a *nativeApp) copyRichHTML() {
+	id, _, markdown, ok := a.exportSnapshot()
+	if !ok {
+		a.notice = "当前没有可复制的文档"
+		a.notify()
+		return
+	}
+	cfg := a.settings.Export.Normalized()
+	theme := exporttheme.ResolveWithCustom(cfg, a.exportDark(), a.customExportThemes)
+	assets := a.assets
+	go func() {
+		body := renderExportBodyWith(assets, id, markdown, theme, cfg)
+		rich := buildRichCopyHTML(body, theme, cfg)
+		data := transfer.New(transfer.NewItem(
+			transfer.Bytes(transfer.Format("text/html"), []byte(rich)),
+			transfer.Bytes(transfer.Text, []byte(markdown)),
+		))
+		if err := mygo.Clipboard.Write(data); err != nil {
+			mygo.Clipboard.WriteHTML(rich)
+		}
+		a.update(func() {
+			a.notice = "已复制富文本（可直接粘贴至公众号、飞书或邮件）"
+		})
 	}()
 }
 

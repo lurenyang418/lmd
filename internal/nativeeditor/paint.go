@@ -244,7 +244,11 @@ func (e *Editor) paintBlock(p *ui.Painter, r ui.Rect, b blockBox, top, bottom fl
 			if b.alt != "" {
 				ih -= e.fontSize + 6
 			}
-			b.image.paint(p, ui.Rect{X: x, Y: y, W: b.w, H: ih}, theme.Dark)
+			rw := b.w
+			if pw, ph := b.image.Size(); pw > 0 && ph > 0 && ih > 0 {
+				rw = min(b.w, float32(pw)*(ih/float32(ph)))
+			}
+			b.image.paint(p, ui.Rect{X: x, Y: y, W: rw, H: ih}, theme.Dark)
 		} else {
 			p.Fill(ui.Rect{X: x, Y: y, W: min(b.w, 240), H: 64}, theme.Surface, containerRadius)
 		}

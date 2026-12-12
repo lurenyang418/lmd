@@ -371,13 +371,17 @@ func placeImage(box *blockBox, b richtext.Block, images map[string]*Picture, fon
 		box.image = bm
 		if w > 0 {
 			shown := box.w
-			// 嵌入语法指定了宽度时按该宽度显示，不超过正文宽度。
-			if want := float32(richtext.ImageWidth(b.Size)); want > 0 && want < shown {
-				shown = want
+			if want := float32(richtext.ImageWidth(b.Size)); want > 0 {
+				// 嵌入语法指定了宽度时按该宽度显示，不超过正文宽度。
+				if want < shown {
+					shown = want
+				}
+			} else if bm.vector == nil && float32(w) < shown {
+				// 位图按标准 Markdown max-width: 100% 处理：不超原尺寸放大，超过正文宽度才等比缩小。
+				shown = float32(w)
 			}
 			scale := shown / float32(w)
 			h = float32(ih) * scale
-			// 默认铺满正文宽度，高度只由原图比例决定，避免高图被整体缩小。
 		}
 	}
 	if b.Alt != "" {

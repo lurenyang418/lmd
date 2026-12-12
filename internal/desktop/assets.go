@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -13,9 +14,31 @@ import (
 // Assets 仅凭已打开文档 ID 取得后端授权路径，不接收前端提供的文档路径。
 type Assets struct {
 	files *Files
+	s3Mu  sync.RWMutex
+	s3Cfg assets.S3Config
 }
 
 func NewAssets(files *Files) *Assets { return &Assets{files: files} }
+
+// SetS3Config 更新图床上传配置，供拖放、粘贴与菜单插入图片共用。
+func (a *Assets) SetS3Config(cfg assets.S3Config) {
+	if a == nil {
+		return
+	}
+	a.s3Mu.Lock()
+	a.s3Cfg = cfg
+	a.s3Mu.Unlock()
+}
+
+func (a *Assets) s3Config() assets.S3Config {
+	if a == nil {
+		return assets.S3Config{}
+	}
+	a.s3Mu.RLock()
+	cfg := a.s3Cfg
+	a.s3Mu.RUnlock()
+	return cfg
+}
 
 func (a *Assets) document(id string) (documents.Document, error) {
 	if a == nil || a.files == nil || a.files.store == nil || id == "" {
@@ -95,15 +118,24 @@ func (a *Assets) importImage(ctx context.Context, win *mygo.Window, id string) (
 	if err != nil {
 		return nil, err
 	}
-	return assets.ImportImage(doc.Path, paths[0])
+	return assets.ImportImageWithS3(ctx, doc.Path, paths[0], a.s3Config())
 }
 
-// SaveClipboardImage 把剪贴板里的图片保存到文档附件目录；未保存文档时返回 DataURI。
+// ImportImagePath 把用户拖拽进窗口的本地图片导入文档附件目录；启用 S3 时优先上传并返回 URL。
+func (a *Assets) ImportImagePath(id, source string) (*assets.ImportResult, error) {
+	doc, err := a.document(id)
+	if err != nil {
+		return nil, err
+	}
+	return assets.ImportImageWithS3(context.Background(), doc.Path, source, a.s3Config())
+}
+
+// SaveClipboardImage 把剪贴板里的图片保存到文档附件目录；启用 S3 时优先上传并返回 URL。
 func (a *Assets) SaveClipboardImage(id string, raw []byte) (*assets.ImportResult, error) {
 	doc, err := a.document(id)
 	if err != nil {
 		return nil, err
 	}
 	stem := "paste-" + time.Now().Format("20060102-150405")
-	return assets.SaveImageBytes(doc.Path, stem, raw)
+	return assets.SaveImageBytesWithS3(context.Background(), doc.Path, stem, raw, a.s3Config())
 }

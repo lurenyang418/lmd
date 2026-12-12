@@ -19,6 +19,8 @@ const (
 	nativeRecoveryName = "native-recovery.json"
 	nativeSessionName  = "native-session.json"
 	nativeSettingsName = "native-settings.json"
+	nativeS3SecretName = "native-s3-secret"
+	nativeAIKeyName    = "native-ai-key"
 	maxRecoveryNote    = 1 << 20
 	maxRecoveryBytes   = 5 << 20
 	maxSessionBytes    = 1 << 20
@@ -224,7 +226,62 @@ func loadNativeSettings() nativeSettings {
 	if json.Unmarshal(raw, &stored) != nil {
 		return settings
 	}
+	stored.ImageHost.SecretAccessKey = loadSecretFileIn(dir, nativeS3SecretName)
+	stored.AI.APIKey = loadSecretFileIn(dir, nativeAIKeyName)
 	return stored.normalized()
+}
+
+func loadSecretFileIn(dir, name string) string {
+	raw, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func saveSecretFileIn(dir, name, secret string) error {
+	secret = strings.TrimSpace(secret)
+	target := filepath.Join(dir, name)
+	if secret == "" {
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".secret-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.WriteString(secret); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return err
+	}
+	ok = true
+	return nil
 }
 
 func saveNativeSettingsIn(dir string, settings nativeSettings) error {
@@ -235,7 +292,13 @@ func saveNativeSettingsIn(dir string, settings nativeSettings) error {
 	if err != nil {
 		return err
 	}
-	return writeNativeFile(dir, nativeSettingsName, raw)
+	if err := writeNativeFile(dir, nativeSettingsName, raw); err != nil {
+		return err
+	}
+	if err := saveSecretFileIn(dir, nativeS3SecretName, settings.ImageHost.SecretAccessKey); err != nil {
+		return err
+	}
+	return saveSecretFileIn(dir, nativeAIKeyName, settings.AI.APIKey)
 }
 
 // writeNativeSettingsVersionIn 按版本号串行写盘，避免并发保存时旧设置覆盖新设置。

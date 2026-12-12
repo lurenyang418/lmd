@@ -226,6 +226,25 @@ func (e *Editor) requestRawEdit(off int) bool {
 	return true
 }
 
+// requestImagePreview 在双击已加载的正文图片时触发桌面层灯箱预览。
+func (e *Editor) requestImagePreview(x, y float32) bool {
+	if e.openImage == nil || e.sourceMode {
+		return false
+	}
+	for _, b := range e.lay.blocks {
+		if b.kind != richtext.Image || b.image == nil {
+			continue
+		}
+		if x >= b.x && x <= b.x+b.w && y >= b.y && y <= b.y+b.h {
+			e.cancelCompose()
+			e.dragging = false
+			e.openImage(b.image, b.alt)
+			return true
+		}
+	}
+	return false
+}
+
 // ReplaceRaw 用新的 Markdown 替换第 index 个原文占位块，返回是否成功。
 // 新内容重新解析：改成受支持的语法后即成为可直接编辑的块。
 func (e *Editor) ReplaceRaw(index int, markdown string) bool {

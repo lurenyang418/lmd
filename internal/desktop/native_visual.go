@@ -153,6 +153,10 @@ func (a *nativeApp) viewTitleBar() {
 }
 
 func (a *nativeApp) exportMenu(m *ui.Menu) {
+	m.Item("复制为富文本").OnClick(func() {
+		a.command("copy-rich-html")
+	})
+	m.Separator()
 	m.Item("导出 HTML…").OnClick(func() {
 		a.command("export-html")
 	})
@@ -252,7 +256,6 @@ func (a *nativeApp) viewTabs() {
 	c := ui.Current()
 	ui.Dynamic(func() {
 		_ = a.uiRev.Get()
-		a.watchActiveEditorRev()
 		dark := c.Theme().Dark
 		ui.Row().Style(style.Gap(6), style.Align(style.Start)).Children(func() {
 			for i, tab := range a.tabs {
@@ -297,7 +300,17 @@ func (a *nativeApp) viewTabs() {
 						b.Children(func() {
 							ui.Icon(nativeIcons["file-text"]).Style(style.Width(scaledPx(12)), style.Height(scaledPx(12)), style.NoShrink(true))
 							ui.Text(name).Style(style.FontSize(scaledNum(12)), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
-							if doc.Dirty || a.pendingEdit(curTab) {
+							if doc.Dirty {
+								ui.Text("●").Style(style.FontSize(scaledNum(7)), style.TextColor(style.Palette.Accent))
+							} else if active {
+								// 仅在当前标签尚未标脏时局部订阅编辑器修订号，避免每次按键重建整条标签栏。
+								ui.Show(func() bool {
+									a.watchActiveEditorRev()
+									return a.pendingEdit(curTab)
+								}, func() {
+									ui.Text("●").Style(style.FontSize(scaledNum(7)), style.TextColor(style.Palette.Accent))
+								})
+							} else if a.pendingEdit(curTab) {
 								ui.Text("●").Style(style.FontSize(scaledNum(7)), style.TextColor(style.Palette.Accent))
 							}
 						})
@@ -305,9 +318,54 @@ func (a *nativeApp) viewTabs() {
 							a.selectTab(index)
 						})
 						b.OnPointer(func(ev ui.PointerEvent) {
-							if ev.Kind == ui.PointerPress && ev.Button == 1 {
-								a.selectTab(index)
-								a.command("close-tab")
+							switch ev.Kind {
+							case ui.PointerPress:
+								if ev.Button == 1 {
+									a.selectTab(index)
+									a.command("close-tab")
+									return
+								}
+								if ev.Button == 0 && len(a.tabs) > 1 {
+									a.tabDragID = curTab.id
+									a.tabDragStartX = ev.Window.X
+									a.tabDragMoved = false
+								}
+							case ui.PointerMove:
+								if a.tabDragID != curTab.id {
+									return
+								}
+								curIdx := -1
+								for ti, t := range a.tabs {
+									if t.id == curTab.id {
+										curIdx = ti
+										break
+									}
+								}
+								if curIdx < 0 {
+									a.tabDragID = ""
+									return
+								}
+								const threshold float32 = 48
+								if dx := ev.Window.X - a.tabDragStartX; dx >= threshold && curIdx+1 < len(a.tabs) {
+									if a.moveTab(curIdx, curIdx+1) {
+										a.tabDragStartX = ev.Window.X
+										a.tabDragMoved = true
+									}
+								} else if dx <= -threshold && curIdx > 0 {
+									if a.moveTab(curIdx, curIdx-1) {
+										a.tabDragStartX = ev.Window.X
+										a.tabDragMoved = true
+									}
+								}
+							case ui.PointerRelease, ui.PointerCancel:
+								if a.tabDragID == curTab.id {
+									moved := a.tabDragMoved
+									a.tabDragID = ""
+									a.tabDragMoved = false
+									if moved {
+										a.persistSession()
+									}
+								}
 							}
 						})
 						tabPath := doc.Path
@@ -809,10 +867,16 @@ func (a *nativeApp) viewDocuments() {
 			b.OnClick(func() {
 				a.command("folder")
 			})
+			if a.folderName != "" {
+				nativeIconButton("search", "在工作区中搜索").Tooltip("工作区全文搜索").OnClick(func() {
+					a.command("workspace-search")
+				})
+			}
 			nativeIconButton("ellipsis", "文档导航操作").Menu(func(m *ui.Menu) {
 				m.Item("打开文件…").OnClick(func() { a.command("open") })
 				m.Item("打开文件夹…").OnClick(func() { a.command("folder") })
 				m.Separator()
+				m.Item("在工作区中搜索…").Disabled(a.folderName == "").OnClick(func() { a.command("workspace-search") })
 				m.Item("在工作区新建文档…").Disabled(a.folderName == "").OnClick(func() { a.command("new-file") })
 				m.Item("在工作区新建文件夹…").Disabled(a.folderName == "").OnClick(func() { a.command("new-folder") })
 				m.Item("刷新").OnClick(func() { a.reloadNavigation() })
@@ -946,12 +1010,14 @@ func (a *nativeApp) viewEditor() {
 			}
 			ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
 				key.ed.View()
+				a.viewFormatBar(key.ed)
 				ui.Dynamic(func() {
 					_ = a.uiRev.Get()
 					if rev, ok := key.ed.(interface{ Revision() uint64 }); ok {
 						_ = rev.Revision()
 					}
-					a.viewFormatBar(key.ed)
+					a.viewCodeBlockAction(key.ed)
+					a.viewSlashMenu(key.ed)
 				})
 			})
 		})
@@ -972,56 +1038,136 @@ var nativeFormatBar = []struct{ id, label, icon string }{
 	{"link", "链接", "link"}, {"image", "图片", "image"}, {"table", "表格", "table"}, {"codeblock", "代码块", "square-code"}, {"hr", "分隔线", "minus"},
 }
 
-// viewFormatBar 只在选中文字后浮出，贴在选区上方；放不下时落到选区下方。
-func (a *nativeApp) viewFormatBar(editor documentEditor) {
-	c := ui.Current()
-	if a.reading {
+type codeBlockActionProvider interface {
+	CodeBlockAction() (rightX, topY float32, lang, code string, ok bool)
+}
+
+// viewCodeBlockAction 在悬停的代码块右上角浮出语言标识与一键复制按钮。
+func (a *nativeApp) viewCodeBlockAction(editor documentEditor) {
+	provider, ok := editor.(codeBlockActionProvider)
+	if !ok {
 		return
 	}
+	rightX, topY, lang, code, shown := provider.CodeBlockAction()
+	if !shown || code == "" {
+		return
+	}
+	c := ui.Current()
+	bg := style.Palette.Background.Alpha(.9)
+	if c.Theme().Dark {
+		bg = style.Hex("#2e2b28e6")
+	}
+	pillW := float32(34)
+	if lang != "" {
+		pillW += float32(len(lang))*7 + 12
+	}
+	left := max(8, rightX-pillW-8)
+	pill := ui.Row().Style(
+		style.Position(style.Absolute),
+		style.Left(left),
+		style.Top(topY),
+		style.Padding(2, 4, 2, 8),
+		style.Gap(4),
+		style.Align(style.Center),
+		style.Radius(7),
+		style.Background(bg),
+	).Label("代码块操作")
+	if lang == "" {
+		pill.Style(style.Padding(2, 4))
+	}
+	pill.Children(func() {
+		if lang != "" {
+			ui.Text(lang).Style(style.Font(sourceFontFamily), style.FontSize(scaledNum(10)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		}
+		copyBtn := nativeIconButton("copy", "复制代码").Style(style.Width(24), style.Height(24), style.Radius(6))
+		copyBtn.OnClick(func() {
+			mygo.Clipboard.WriteText(code)
+			a.notice = "已复制代码"
+			a.notify()
+		})
+	})
+}
+
+// viewFormatBar 只在选中文字后浮出，贴在选区上方；放不下时落到选区下方。
+// 用 ui.Show 控制显隐并响应式更新坐标，避免 uiRev/Revision 变化时反复重建并重播入场动画导致闪烁。
+func (a *nativeApp) viewFormatBar(editor documentEditor) {
+	c := ui.Current()
 	anchor, ok := editor.(selectionAnchorer)
 	if !ok {
 		return
 	}
-	x, y, lineH, viewW, shown := anchor.SelectionAnchor()
-	if !shown {
-		return
-	}
-	const barW, barH = 560, 46
-	left := max(8, min(x-12, viewW-barW-8))
-	top := y - barH - 6
-	if top < 6 {
-		top = y + lineH + 6
-	}
-	// 浮动工具栏靠阴影与纸面分开，不描边。
-	bg, shadow := style.Palette.Background, style.Hex("#7052392e")
-	if c.Theme().Dark {
-		bg, shadow = style.Hex("#35322f"), style.Hex("#00000066")
-	}
-	bar := ui.Row().Style(
-		style.Position(style.Absolute),
-		style.Left(left),
-		style.Top(top),
-		style.Padding(6, 8),
-		style.Gap(2),
-		style.Align(style.Center),
-		style.Radius(9),
-		style.Background(bg),
-		style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: shadow}),
-		ui.Animate(uiFloatTransition),
-		style.Enter(style.Opacity(0), style.Y(6)),
-		style.Exit(style.Opacity(0), style.Y(4)),
-	).Label("格式工具栏")
-	bar.Children(func() {
-		for _, item := range nativeFormatBar {
-			id := item.id
-			nativeIconButton(item.icon, item.label).Style(style.Width(32), style.Height(32)).OnClick(func() {
-				a.command(id)
-				// 点按钮会带走键盘焦点，格式生效后交还给正文。
-				if f, ok := editor.(interface{ Focus() }); ok {
-					f.Focus()
-				}
-			})
+	watchRev := func() {
+		_ = a.uiRev.Get()
+		if rev, ok := editor.(interface{ Revision() uint64 }); ok {
+			_ = rev.Revision()
 		}
+	}
+	calcPos := func() (left, top float32, shown bool) {
+		watchRev()
+		if a.reading {
+			return 0, 0, false
+		}
+		x, y, lineH, viewW, ok := anchor.SelectionAnchor()
+		if !ok {
+			return 0, 0, false
+		}
+		barW := float32(560)
+		if a.settings.AI.Enabled {
+			barW += 42
+		}
+		const barH = 46
+		left = max(8, min(x-12, viewW-barW-8))
+		top = y - barH - 6
+		if top < 6 {
+			top = y + lineH + 6
+		}
+		return left, top, true
+	}
+	ui.Show(func() bool {
+		_, _, shown := calcPos()
+		return shown
+	}, func() {
+		bar := ui.Row().Style(
+			style.Position(style.Absolute),
+			style.Dynamic(func() style.Attr {
+				left, top, _ := calcPos()
+				bg, shadow := style.Palette.Background, style.Hex("#7052392e")
+				if c.Theme().Dark {
+					bg, shadow = style.Hex("#35322f"), style.Hex("#00000066")
+				}
+				return style.Of(
+					style.Left(left),
+					style.Top(top),
+					style.Background(bg),
+					style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: shadow}),
+				)
+			}),
+			style.Padding(6, 8),
+			style.Gap(2),
+			style.Align(style.Center),
+			style.Radius(9),
+			ui.Animate(uiFloatTransition),
+			style.Enter(style.Opacity(0), style.Y(6)),
+			style.Exit(style.Opacity(0), style.Y(4)),
+		).Label("格式工具栏")
+		bar.Children(func() {
+			for _, item := range nativeFormatBar {
+				id := item.id
+				nativeIconButton(item.icon, item.label).Style(style.Width(32), style.Height(32)).OnClick(func() {
+					a.command(id)
+					// 点按钮会带走键盘焦点，格式生效后交还给正文。
+					if f, ok := editor.(interface{ Focus() }); ok {
+						f.Focus()
+					}
+				})
+			}
+			ui.Show(a.aiEnabledSig.Get, func() {
+				ui.Box().Style(style.Width(1), style.Height(18), style.Margin(0, 4), style.Background(style.Palette.Border))
+				nativeIconButton("sparkles", "AI 改写").Tooltip("AI 润色 / 改写").Style(style.Width(32), style.Height(32), style.TextColor(style.Palette.Accent)).OnClick(func() {
+					a.openAIRewrite(editor)
+				})
+			})
+		})
 	})
 }
 
@@ -1293,5 +1439,10 @@ var nativeIcons = map[string]*ui.SVG{
 	"redo":               ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>`)),
 	"arrow-left":         ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>`)),
 	"moon":               ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>`)),
+	"copy":               ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`)),
+	"eye":                ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>`)),
+	"eye-off":            ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>`)),
+	"sparkles":           ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>`)),
+	"plug":               ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`)),
 	"trash-2":            ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`)),
 }

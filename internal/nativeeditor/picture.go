@@ -69,6 +69,11 @@ func (pic *Picture) Size() (w, h int) {
 	return int(math.Round(float64(pic.w))), int(math.Round(float64(pic.h)))
 }
 
+// Paint 把图片等比放进 r 并居中，供桌面层灯箱等视图复用原生位图与矢量绘制。
+func (pic *Picture) Paint(p *ui.Painter, r ui.Rect, dark bool) {
+	pic.paint(p, r, dark)
+}
+
 // paint 把图片等比放进 r 并居中。
 func (pic *Picture) paint(p *ui.Painter, r ui.Rect, dark bool) {
 	if pic == nil || p == nil || pic.w <= 0 || pic.h <= 0 || r.W <= 0 || r.H <= 0 {

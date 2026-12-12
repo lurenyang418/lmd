@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -51,9 +52,14 @@ func (a *nativeApp) paletteCommands() []paletteCommand {
 		{id: "reading", label: readingLabel, category: "查找与视图", command: "reading", run: func() { a.command("reading") }},
 		{id: "sidebar", label: sidebarLabel, category: "查找与视图", command: "sidebar", run: func() { a.command("sidebar") }},
 		{id: "quick-open", label: "快速打开文件", category: "文件操作", command: "quick-open", shortcut: "Mod-p", run: func() { a.command("quick-open") }},
+		{id: "workspace-search", label: "工作区全文搜索", category: "查找与视图", command: "workspace-search", shortcut: "Mod-Alt-s", run: func() { a.command("workspace-search") }},
+		{id: "ai-assistant", label: "AI 写作助手", category: "查找与视图", command: "ai-assistant", run: func() { a.command("ai-assistant") }},
+		{id: "ai-summary", label: "AI 生成全文摘要", category: "查找与视图", command: "ai-summary", run: func() { a.command("ai-summary") }},
+		{id: "ai-titles", label: "AI 拟标题建议", category: "查找与视图", command: "ai-titles", run: func() { a.command("ai-titles") }},
 		{id: "reopen-tab", label: "重新打开已关闭标签", category: "文件操作", command: "reopen-tab", shortcut: "Mod-Shift-t", run: func() { a.command("reopen-tab") }},
 		{id: "folder", label: "打开文件夹…", category: "文件操作", command: "folder", run: func() { a.command("folder") }},
 		{id: "reload", label: "从磁盘重新加载", category: "文件操作", command: "reload", run: func() { a.command("reload") }},
+		{id: "copy-rich-html", label: "复制为富文本（公众号 / 飞书）", category: "导出", command: "copy-rich-html", run: func() { a.command("copy-rich-html") }},
 		{id: "export-preview", label: "在浏览器中预览导出", category: "导出", command: "export-preview", run: func() { a.previewExport(a.settings.Export) }},
 		{id: "export-settings", label: "打开导出设置", category: "导出", command: "export-settings", run: func() { a.settingsOn, a.settingsSection = true, "export"; a.notify() }},
 		{id: "bullet", label: "无序列表", category: "Markdown 格式", command: "bullet", disabled: a.reading || inSource, run: func() { a.command("bullet") }},
@@ -478,6 +484,188 @@ func (a *nativeApp) viewQuickOpen() {
 			ui.Dynamic(func() {
 				settingsFilled(settingsColors(c.Theme().Dark), "关闭").OnClick(func() {
 					a.quickOpen = false
+					a.notify()
+				})
+			})
+		})
+	})
+}
+
+func (a *nativeApp) toggleWorkspaceSearch() {
+	if a.wsSearchOpen {
+		a.wsSearchOpen = false
+		a.notify()
+		return
+	}
+	a.paletteOpen = false
+	a.quickOpen = false
+	a.shortcutHelpOpen = false
+	a.wsSearchOpen = true
+	a.wsSearchIndex = 0
+	if strings.TrimSpace(a.wsSearchQuery) != "" {
+		a.runWorkspaceSearch(a.wsSearchQuery)
+	}
+	a.notify()
+}
+
+func (a *nativeApp) runWorkspaceSearch(query string) {
+	a.wsSearchQuery = query
+	a.wsSearchIndex = 0
+	a.wsSearchGen++
+	gen := a.wsSearchGen
+	q := strings.TrimSpace(query)
+	if q == "" || a.workspace == nil {
+		a.wsSearchResults = nil
+		a.wsSearchBusy = false
+		a.notify()
+		return
+	}
+	a.wsSearchBusy = true
+	a.notify()
+	ws := a.workspace
+	go func() {
+		matches, err := ws.Search(q, 80)
+		a.update(func() {
+			if gen != a.wsSearchGen {
+				return
+			}
+			a.wsSearchBusy = false
+			if err != nil {
+				a.wsSearchResults = nil
+			} else {
+				a.wsSearchResults = matches
+			}
+			a.notify()
+		})
+	}()
+}
+
+func (a *nativeApp) openWorkspaceSearchMatch(match workspace.SearchMatch) {
+	query := strings.TrimSpace(a.wsSearchQuery)
+	a.wsSearchOpen = false
+	a.openWorkspace(match.Path)
+	if query != "" {
+		a.findQuery = query
+	}
+	a.notify()
+}
+
+// viewWorkspaceSearch 提供 Mod+Alt+S 工作区跨文件全文检索弹窗。
+func (a *nativeApp) viewWorkspaceSearch() {
+	c := ui.Current()
+	ui.Dialog(a.wsSearchOpenSig, func(panel ui.Element) {
+		panel.OverlayShortcut(ui.Cmd|ui.Alt, ui.KeyS, func() {
+			a.wsSearchOpen = false
+			a.notify()
+		})
+		moveSelection := func(delta int) {
+			n := len(a.wsSearchResults)
+			if n == 0 {
+				a.wsSearchIndex = 0
+				return
+			}
+			a.wsSearchIndex = (a.wsSearchIndex + delta + n) % n
+			a.notify()
+		}
+		runCurrent := func() {
+			if !a.wsSearchOpen || len(a.wsSearchResults) == 0 {
+				return
+			}
+			idx := a.wsSearchIndex
+			if idx < 0 || idx >= len(a.wsSearchResults) {
+				idx = 0
+			}
+			a.openWorkspaceSearchMatch(a.wsSearchResults[idx])
+		}
+		panel.OverlayShortcut(0, ui.KeyDown, func() { moveSelection(1) })
+		panel.OverlayShortcut(0, ui.KeyUp, func() { moveSelection(-1) })
+		panel.OverlayShortcut(0, ui.KeyEnter, runCurrent)
+
+		ui.Text("工作区全文搜索").Style(s.FontWeight(s.Bold), s.FontSize(scaledNum(18)))
+		ui.SearchField(a.wsSearchQuerySig).
+			Placeholder("在当前文件夹的 Markdown 中搜索…").
+			OnChange(func() {
+				a.runWorkspaceSearch(a.wsSearchQuerySig.Peek())
+			}).
+			OnSubmit(runCurrent).
+			OnTextKey(func(tk ui.TextKey) bool {
+				switch tk.Key {
+				case ui.KeyDown:
+					moveSelection(1)
+					return true
+				case ui.KeyUp:
+					moveSelection(-1)
+					return true
+				}
+				return false
+			}).
+			Label("工作区全文搜索输入").
+			Style(s.Width(500), s.Height(scaledPx(34)), s.Margin(4, 0, 6, 0), s.BorderWidth(0), s.Radius(10), s.Background(s.Palette.Surface)).
+			AutoFocus()
+
+		ui.ScrollView().Style(s.Width(500), s.MinHeight(0), s.MaxHeight(360), s.Padding(0, 6, 4, 0)).Children(func() {
+			ui.Dynamic(func() {
+				_ = a.uiRev.Get()
+				p := settingsColors(c.Theme().Dark)
+				if a.folderName == "" {
+					ui.Text("请先在侧栏打开一个文件夹。").Style(s.FontSize(scaledNum(12)), s.TextColor(p.muted), s.Padding(16, 4))
+					return
+				}
+				if strings.TrimSpace(a.wsSearchQuery) == "" {
+					ui.Text("输入关键词开始在工作区内检索正文。").Style(s.FontSize(scaledNum(12)), s.TextColor(p.muted), s.Padding(16, 4))
+					return
+				}
+				if a.wsSearchBusy {
+					ui.Text("正在搜索…").Style(s.FontSize(scaledNum(12)), s.TextColor(p.muted), s.Padding(16, 4))
+					return
+				}
+				if len(a.wsSearchResults) == 0 {
+					ui.Text("没有匹配的内容").Style(s.FontSize(scaledNum(12)), s.TextColor(p.muted), s.Padding(16, 4))
+					return
+				}
+				if a.wsSearchIndex >= len(a.wsSearchResults) {
+					a.wsSearchIndex = len(a.wsSearchResults) - 1
+				} else if a.wsSearchIndex < 0 {
+					a.wsSearchIndex = 0
+				}
+				for i, match := range a.wsSearchResults {
+					idx := i
+					entry := match
+					selected := idx == a.wsSearchIndex
+					attrs := []s.Attr{
+						s.Width(s.Fill),
+						s.Padding(7, 12),
+						s.Gap(4),
+						s.Direction(s.Vertical),
+						s.Align(s.Stretch),
+						s.Radius(8),
+						s.Cursor(s.CursorPointer),
+					}
+					if selected {
+						attrs = append(attrs, s.Background(p.selected))
+					} else {
+						attrs = append(attrs, s.Hover(s.Background(p.fill)))
+					}
+					b := ui.ButtonBase().Key(fmt.Sprintf("ws-match:%s:%d:%d", entry.Path, entry.Line, idx)).Style(attrs...).Label(fmt.Sprintf("%s:%d", entry.Name, entry.Line))
+					b.Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text(entry.Path).Style(s.FontSize(scaledNum(11)), s.FontWeight(500), s.TextColor(p.ink), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+							ui.Text(fmt.Sprintf("L%d", entry.Line)).Style(s.Font(sourceFontFamily), s.FontSize(scaledNum(10)), s.TextColor(p.muted), s.NoShrink(true))
+						})
+						ui.Text(entry.Snippet).Style(s.FontSize(scaledNum(11)), s.TextColor(p.muted), s.SingleLine(true))
+					})
+					b.OnClick(func() {
+						a.openWorkspaceSearchMatch(entry)
+					})
+				}
+			})
+		})
+		ui.Row().Style(s.Width(500), s.Padding(6, 0, 0, 0), s.Align(s.Center)).Children(func() {
+			ui.Text("↑↓ 选择 · Enter 打开 · Esc 关闭").Style(s.FontSize(scaledNum(11)), s.TextColor(s.Palette.TextMuted))
+			ui.Spacer()
+			ui.Dynamic(func() {
+				settingsFilled(settingsColors(c.Theme().Dark), "关闭").OnClick(func() {
+					a.wsSearchOpen = false
 					a.notify()
 				})
 			})

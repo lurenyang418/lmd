@@ -218,10 +218,11 @@ func TestSettingsPageSectionsAndControls(t *testing.T) {
 	app.adopt(app.files.Current(), "正文")
 	app.settingsOn = true
 	sectionMarker := map[string]string{
-		"editor":    "排版与布局",
-		"export":    "导出主题",
-		"shortcuts": "文件操作",
-		"general":   "外观模式",
+		"editor":       "排版与布局",
+		"export":       "导出主题",
+		"integrations": "图床上传",
+		"shortcuts":    "文件操作",
+		"general":      "外观模式",
 	}
 	for _, theme := range []string{"light", "dark"} {
 		app.settings.Theme = theme

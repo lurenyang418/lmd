@@ -173,6 +173,9 @@ func (a *nativeApp) View() {
 	watchDialogOpen(a.shortcutHelpOpenSig, &a.shortcutHelpOpen, nil)
 	watchDialogOpen(a.paletteOpenSig, &a.paletteOpen, nil)
 	watchDialogOpen(a.quickOpenSig, &a.quickOpen, nil)
+	watchDialogOpen(a.wsSearchOpenSig, &a.wsSearchOpen, nil)
+	watchDialogOpen(a.aiOpenSig, &a.aiOpen, func() { a.stopAIRequest() })
+	watchDialogOpen(a.lightboxOpenSig, &a.lightboxOpen, func() { a.closeLightbox() })
 	watchDialogOpen(a.updateOpenSig, &a.updateOpen, func() { a.dismissUpdate() })
 
 	a.registerShortcuts()
@@ -211,6 +214,9 @@ func (a *nativeApp) View() {
 	a.viewShortcutHelpDialog()
 	a.viewCommandPalette()
 	a.viewQuickOpen()
+	a.viewWorkspaceSearch()
+	a.viewAIDialog()
+	a.viewLightbox()
 	a.viewUpdateDialog()
 }
 
@@ -385,7 +391,7 @@ func (a *nativeApp) registerShortcuts() {
 			action := item
 			ui.Shortcut(p.mods, p.key, func() {
 				// 任意模态对话框打开时屏蔽主窗口快捷键，避免输入期间误触发文档或格式操作。
-				if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.quickOpen {
+				if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.quickOpen || a.wsSearchOpen || a.aiOpen || a.lightboxOpen {
 					return
 				}
 				if a.paletteOpen {
@@ -413,6 +419,12 @@ func (a *nativeApp) registerShortcuts() {
 				a.command(action.command)
 			})
 		}
+		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyS, func() {
+			if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.settingsOn {
+				return
+			}
+			a.toggleWorkspaceSearch()
+		})
 		ui.Shortcut(ui.Cmd, ui.KeyP, func() {
 			if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.settingsOn {
 				return
@@ -451,7 +463,7 @@ func (a *nativeApp) registerShortcuts() {
 }
 
 func (a *nativeApp) anyModalOpen() bool {
-	return a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.shortcutHelpOpen || a.paletteOpen || a.quickOpen
+	return a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.shortcutHelpOpen || a.paletteOpen || a.quickOpen || a.wsSearchOpen || a.aiOpen || a.lightboxOpen
 }
 
 func (a *nativeApp) viewPrompt() {

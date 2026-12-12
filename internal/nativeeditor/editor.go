@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -72,6 +73,8 @@ type Editor struct {
 	revealY        float32 // 上一次定位得到的纵向滚动
 	readOnly       bool    // 阅读模式：只能选择、复制、查找和点击链接
 	openLink       func(url string)
+	openDoc        func(relPath string)
+	openImage      func(pic *Picture, alt string)
 	hand           bool // 指针下是可点击内容，显示小手
 	pressHot       hot  // 按下时指针下的可点击内容，松开时仍在其上且没有拖选才触发
 	// 指针最近一次在视口内的位置与修饰键：滚动、重排或切换模式后内容在指针下变了，按它重算指针形状。
@@ -91,15 +94,17 @@ type Editor struct {
 	bounds         ui.Rect      // 最近一帧 Scroll 元素在父容器中的矩形
 	collapsed      map[int]bool // details 容器的视图折叠，不写入文档
 	collapseRev    uint64       // 折叠状态版本号，供排版缓存失效
+	hoverCodeIdx   int          // 当前指针悬停的代码块文档块下标，-1 表示无
 	pasteImage     func([]byte) (string, bool)
 }
 
 // New 用 Markdown 创建一个编辑器。
 func New(markdown string) *Editor {
 	return &Editor{
-		doc:         richtext.Parse(markdown),
-		collapsed:   map[int]bool{},
-		fontSize:    15,
+		doc:          richtext.Parse(markdown),
+		collapsed:    map[int]bool{},
+		hoverCodeIdx: -1,
+		fontSize:     15,
 		scroll:      ui.NewScrollState(),
 		rev:         ui.NewSignal[uint64](0),
 		cursor:      ui.NewSignal(style.CursorText),
@@ -798,6 +803,179 @@ func (e *Editor) Focus() {
 	}
 	e.wantFocus = true
 	e.touch()
+}
+
+// SlashAnchor 在空段落行输入 "/" 时返回筛选关键词与光标视口位置，供桌面层浮出斜杠插入菜单。
+func (e *Editor) SlashAnchor() (query string, x, y, lineH, viewW, viewH float32, ok bool) {
+	if e.readOnly || e.sourceMode || e.anchor != e.focus || e.compose != "" || e.width <= 0 {
+		return "", 0, 0, 0, 0, 0, false
+	}
+	bi := e.doc.BlockIndexAt(e.focus)
+	blocks := e.doc.Blocks()
+	if bi < 0 || bi >= len(blocks) || blocks[bi].Kind != richtext.Paragraph {
+		return "", 0, 0, 0, 0, 0, false
+	}
+	var sb strings.Builder
+	for _, run := range blocks[bi].Runs {
+		sb.WriteString(run.Text)
+	}
+	text := sb.String()
+	runes := []rune(text)
+	if len(runes) == 0 || runes[0] != '/' || len(runes) > 24 {
+		return "", 0, 0, 0, 0, 0, false
+	}
+	// 确认光标恰好停在该段落行末。
+	allRunes := []rune(e.doc.Text())
+	if e.focus < len(runes) || e.focus > len(allRunes) {
+		return "", 0, 0, 0, 0, 0, false
+	}
+	if e.focus < len(allRunes) && allRunes[e.focus] != '\n' {
+		return "", 0, 0, 0, 0, 0, false
+	}
+	if e.focus > len(runes) && allRunes[e.focus-len(runes)-1] != '\n' {
+		return "", 0, 0, 0, 0, 0, false
+	}
+	if string(allRunes[e.focus-len(runes):e.focus]) != text {
+		return "", 0, 0, 0, 0, 0, false
+	}
+	for _, r := range runes[1:] {
+		if r == ' ' || r == '\t' || r == '\n' {
+			return "", 0, 0, 0, 0, 0, false
+		}
+	}
+	px, py, lh := e.PointForOffset(e.focus)
+	sx, sy := e.scrollPos()
+	px -= sx
+	py -= sy
+	if py+lh < 0 || py > e.viewH {
+		return "", 0, 0, 0, 0, 0, false
+	}
+	return string(runes[1:]), px, py, lh, e.width, e.viewH, true
+}
+
+// ConsumeSlash 删除当前段落行的 "/关键词" 并可选插入给定 Markdown 文本。
+func (e *Editor) ConsumeSlash(markdown string) bool {
+	query, _, _, _, _, _, ok := e.SlashAnchor()
+	if !ok {
+		return false
+	}
+	slashLen := 1 + utf8.RuneCountInString(query)
+	start := e.focus - slashLen
+	if start < 0 {
+		start = 0
+	}
+	sel := richtext.Selection{Start: start, End: e.focus}
+	var out richtext.Selection
+	if markdown != "" {
+		out = e.doc.PasteSelection(sel, markdown)
+	} else {
+		out = e.doc.Delete(sel.Start, sel.End)
+	}
+	e.anchor, e.focus = out.Start, out.End
+	e.hasGoalX = false
+	e.dirty = true
+	e.reveal = true
+	e.touch()
+	return true
+}
+
+// SelectedMarkdown 返回当前非空选区对应的 Markdown 文本；没有选区时返回空串。
+func (e *Editor) SelectedMarkdown() string {
+	sel := e.selection()
+	if sel.Start == sel.End {
+		return ""
+	}
+	if e.sourceMode {
+		runes := []rune(e.doc.Text())
+		if sel.Start < 0 || sel.End > len(runes) || sel.Start >= sel.End {
+			return ""
+		}
+		return string(runes[sel.Start:sel.End])
+	}
+	return e.doc.SliceMarkdown(sel)
+}
+
+// ReplaceSelectionMarkdown 用给定 Markdown 替换当前选区（或光标处插入），完整保留撤销栈。
+func (e *Editor) ReplaceSelectionMarkdown(markdown string) bool {
+	if e.readOnly || markdown == "" {
+		return false
+	}
+	e.cancelCompose()
+	sel := e.selection()
+	var out richtext.Selection
+	if e.sourceMode {
+		out = e.doc.Replace(sel, markdown)
+	} else {
+		out = e.doc.PasteSelection(sel, markdown)
+	}
+	e.anchor, e.focus = out.Start, out.End
+	e.pending = 0
+	e.hasGoalX = false
+	e.dirty = true
+	e.reveal = true
+	e.wantFocus = true
+	e.touch()
+	return true
+}
+
+// InsertAfterSelectionMarkdown 在当前选区/光标所在块之后插入给定 Markdown 内容，完整保留撤销栈。
+func (e *Editor) InsertAfterSelectionMarkdown(markdown string) bool {
+	if e.readOnly || markdown == "" {
+		return false
+	}
+	e.cancelCompose()
+	sel := e.selection()
+	var out richtext.Selection
+	if e.sourceMode {
+		out = e.doc.Insert(sel.End, "\n\n"+markdown)
+	} else {
+		out = e.doc.InsertBlockAfter(sel.End, markdown)
+	}
+	e.anchor, e.focus = out.Start, out.End
+	e.pending = 0
+	e.hasGoalX = false
+	e.dirty = true
+	e.reveal = true
+	e.wantFocus = true
+	e.touch()
+	return true
+}
+
+// ContextBeforeCaret 返回光标之前最多 maxRunes 个字符的上下文文本，供 AI 续写参考。
+func (e *Editor) ContextBeforeCaret(maxRunes int) string {
+	if maxRunes <= 0 {
+		maxRunes = 1500
+	}
+	runes := []rune(e.doc.Text())
+	end := min(max(e.focus, 0), len(runes))
+	start := max(0, end-maxRunes)
+	return string(runes[start:end])
+}
+
+// CodeBlockAction 返回当前鼠标悬停的代码块右上角坐标（相对视口）、语言名与源码，供桌面层浮出复制按钮。
+func (e *Editor) CodeBlockAction() (rightX, topY float32, lang, code string, ok bool) {
+	if e.sourceMode || e.dragging || e.hoverCodeIdx < 0 || e.width <= 0 {
+		return 0, 0, "", "", false
+	}
+	blocks := e.doc.Blocks()
+	if e.hoverCodeIdx >= len(blocks) || blocks[e.hoverCodeIdx].Kind != richtext.Code {
+		return 0, 0, "", "", false
+	}
+	sx, sy := e.scrollPos()
+	for i := range e.lay.blocks {
+		b := e.lay.blocks[i]
+		if b.kind != richtext.Code || b.index != e.hoverCodeIdx {
+			continue
+		}
+		rx := b.x + b.w - sx
+		ty := b.y - sy
+		if e.viewH > 0 && (ty+b.h < 16 || ty > e.viewH-24) {
+			return 0, 0, "", "", false
+		}
+		blk := blocks[e.hoverCodeIdx]
+		return rx, max(6, ty+6), strings.TrimSpace(blk.Lang), strings.TrimRight(blk.Code, "\n"), true
+	}
+	return 0, 0, "", "", false
 }
 
 // SelectionAnchor 返回非空选区起点在编辑区视口内的位置，供浮动格式栏定位。

@@ -1,23 +1,18 @@
 package desktop
 
 import (
-	"fmt"
-	"runtime"
 	"strconv"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"leafmark/internal/nativeeditor"
-	"leafmark/internal/richtext"
 )
 
 // settingsPalette 用三档文字和填充层次组织设置页，分类图标保留独立的低饱和色。
 type settingsPalette struct {
 	paper, fill, fillStrong, ink, muted, faint, accent, selected, quoteRule style.Color
-	iconTiles                                                               [4]style.Color
+	iconTiles                                                               [5]style.Color
 }
 
 var (
@@ -33,10 +28,10 @@ func buildSettingsPalette(dark bool) settingsPalette {
 		ink: t.Text, muted: t.TextMuted, faint: t.TextMuted.Alpha(.75),
 		accent: t.Accent, selected: t.Accent.Alpha(.15).Over(t.Surface),
 		quoteRule: nativeeditor.QuoteRule(t),
-		iconTiles: [4]style.Color{style.Hex("#ad735c"), style.Hex("#8f7a65"), style.Hex("#7c886a"), style.Hex("#73818a")},
+		iconTiles: [5]style.Color{style.Hex("#ad735c"), style.Hex("#8f7a65"), style.Hex("#8a7887"), style.Hex("#7c886a"), style.Hex("#73818a")},
 	}
 	if dark {
-		p.iconTiles = [4]style.Color{style.Hex("#996a54"), style.Hex("#7c6b5a"), style.Hex("#6e795e"), style.Hex("#65757d")}
+		p.iconTiles = [5]style.Color{style.Hex("#996a54"), style.Hex("#7c6b5a"), style.Hex("#776975"), style.Hex("#6e795e"), style.Hex("#65757d")}
 	}
 	return p
 }
@@ -56,6 +51,7 @@ func settingsColors(dark bool) settingsPalette {
 var settingsTabs = []struct{ id, label, icon string }{
 	{"editor", "编辑器", "square-pen"},
 	{"export", "导出", "download"},
+	{"integrations", "集成", "plug"},
 	{"shortcuts", "快捷键", "command"},
 	{"general", "通用", "sliders-horizontal"},
 }
@@ -166,6 +162,10 @@ func (a *nativeApp) viewSettings() {
 				}, func(secID string) {
 					if secID == "editor" {
 						a.viewSettingsEditor()
+						return
+					}
+					if secID == "integrations" {
+						a.viewSettingsIntegrations()
 						return
 					}
 					if secID == "shortcuts" {
@@ -658,6 +658,321 @@ func (a *nativeApp) viewSettingsEditor() {
 	})
 }
 
+func (a *nativeApp) viewSettingsIntegrations() {
+	a.viewSettingsImageHost()
+	a.viewSettingsAI()
+}
+
+func settingsInputRow(label, desc, placeholder string, sig *ui.Signal[string], password bool, onEdit func(string)) {
+	c := ui.Current()
+	ui.Row().Style(style.Width(style.Fill), style.MinHeight(54), style.Padding(8, 0), style.Gap(16), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Text(label).Style(
+				style.FontSize(scaledNum(13)),
+				style.FontWeight(500),
+				style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).ink }),
+			)
+			if desc != "" {
+				ui.Text(desc).Style(
+					style.FontSize(scaledNum(11)),
+					style.LineHeight(1.4),
+					style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
+				)
+			}
+		})
+		if !password {
+			ui.TextInput(sig).
+				Placeholder(placeholder).
+				OnChange(func() {
+					onEdit(sig.Peek())
+				}).
+				Label(label).
+				Style(
+					style.Width(scaledPx(260)),
+					style.Height(scaledPx(30)),
+					style.NoShrink(true),
+					style.Radius(10),
+					style.BorderWidth(0),
+					style.Padding(0, 10),
+					style.FontSize(scaledNum(12)),
+					style.Dynamic(func() style.Attr {
+						p := settingsColors(c.Theme().Dark)
+						return style.Of(style.Background(p.fillStrong), style.TextColor(p.ink))
+					}),
+				)
+			return
+		}
+		// 密文输入框与显隐按钮放在同一底色行内横向排布，避免长文本与小眼睛重叠。
+		showSecret := ui.NewSignal(false)
+		ui.Row().Style(
+			style.Width(scaledPx(260)),
+			style.Height(scaledPx(30)),
+			style.NoShrink(true),
+			style.Radius(10),
+			style.Padding(0, 3, 0, 0),
+			style.Gap(2),
+			style.Align(style.Center),
+			style.Dynamic(func() style.Attr {
+				return style.Background(settingsColors(c.Theme().Dark).fillStrong)
+			}),
+		).Children(func() {
+			ui.TextInput(sig).
+				Placeholder(placeholder).
+				Password(func() bool { return !showSecret.Get() }).
+				OnChange(func() {
+					onEdit(sig.Peek())
+				}).
+				Label(label).
+				Style(
+					style.Grow(1),
+					style.MinWidth(0),
+					style.Height(style.Fill),
+					style.Background(style.Transparent),
+					style.BorderWidth(0),
+					style.Padding(0, 4, 0, 10),
+					style.FontSize(scaledNum(12)),
+					style.Dynamic(func() style.Attr {
+						return style.TextColor(settingsColors(c.Theme().Dark).ink)
+					}),
+				)
+			ui.Dynamic(func() {
+				visible := showSecret.Get()
+				iconName, tip := "eye", "显示密钥"
+				if visible {
+					iconName, tip = "eye-off", "隐藏密钥"
+				}
+				btn := ui.ButtonBase().Style(
+					style.Width(scaledPx(24)),
+					style.Height(scaledPx(24)),
+					style.NoShrink(true),
+					style.Radius(7),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(style.Palette.Surface)),
+				).Label(tip).Tooltip(tip)
+				btn.Children(func() {
+					ui.Icon(nativeIcons[iconName]).Style(style.Width(scaledPx(14)), style.Height(scaledPx(14)))
+				})
+				btn.OnClick(func() {
+					showSecret.Set(!visible)
+				})
+			})
+		})
+	})
+}
+
+func (a *nativeApp) viewSettingsImageHost() {
+	c := ui.Current()
+	s3InputRow := settingsInputRow
+
+	ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 22, 0)).Children(func() {
+		ui.Text("图床上传").Style(
+			style.FontSize(scaledNum(11)),
+			style.FontWeight(600),
+			style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
+			style.Margin(0, 0, 8, 2),
+		)
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Background(func() style.Color { return settingsColors(c.Theme().Dark).fill }),
+			style.Radius(10),
+			style.Padding(0, 16),
+		).Children(func() {
+			ui.Dynamic(func() {
+				_ = a.uiRev.Get()
+				p := settingsColors(c.Theme().Dark)
+				settingsRow(p, "上传图片到 S3 图床", "拖放、粘贴或插入图片时先上传至 S3 兼容存储并插入 URL。", func() {
+					settingsToggle(p, "上传图片到 S3 图床", a.settings.ImageHost.Enabled, func(on bool) {
+						a.s3TestStatus = ""
+						a.changeSettings(func(s *nativeSettings) { s.ImageHost.Enabled = on })
+					})
+				})
+			})
+			ui.Show(a.s3EnabledSig.Get, func() {
+				s3InputRow("Endpoint", "支持 AWS S3、Cloudflare R2、OSS、COS、MinIO 等。", "https://...", a.s3EndpointSig, false, func(v string) {
+					a.s3TestStatus = ""
+					a.changeSettings(func(s *nativeSettings) { s.ImageHost.Endpoint = v })
+				})
+				s3InputRow("Bucket", "", "存储桶名称", a.s3BucketSig, false, func(v string) {
+					a.s3TestStatus = ""
+					a.changeSettings(func(s *nativeSettings) { s.ImageHost.Bucket = v })
+				})
+				s3InputRow("Region", "R2 等服务可保持 auto。", "auto", a.s3RegionSig, false, func(v string) {
+					a.s3TestStatus = ""
+					a.changeSettings(func(s *nativeSettings) { s.ImageHost.Region = v })
+				})
+				s3InputRow("Access Key ID", "", "访问密钥 ID", a.s3AccessKeySig, false, func(v string) {
+					a.s3TestStatus = ""
+					a.changeSettings(func(s *nativeSettings) { s.ImageHost.AccessKeyID = v })
+				})
+				s3InputRow("Secret Access Key", "仅保存在本机 0600 权限文件中。", "访问密钥 Secret", a.s3SecretKeySig, true, func(v string) {
+					a.s3TestStatus = ""
+					a.changeSettings(func(s *nativeSettings) { s.ImageHost.SecretAccessKey = v })
+				})
+				s3InputRow("访问域名（Public URL）", "选填，用于拼接公开访问或 CDN 链接。", "https://img.example.com", a.s3PublicURLSig, false, func(v string) {
+					a.changeSettings(func(s *nativeSettings) { s.ImageHost.PublicURL = v })
+				})
+				s3InputRow("路径前缀", "选填，支持 {year}、{month}、{day} 占位符。", "images/{year}/{month}", a.s3PathPrefixSig, false, func(v string) {
+					a.changeSettings(func(s *nativeSettings) { s.ImageHost.PathPrefix = v })
+				})
+				ui.Dynamic(func() {
+					_ = a.uiRev.Get()
+					p := settingsColors(c.Theme().Dark)
+					settingsRow(p, "Path-Style 路径模式", "自建 MinIO 等不支持子域名桶访问时开启。", func() {
+						settingsToggle(p, "Path-Style 路径模式", a.settings.ImageHost.ForcePathStyle, func(on bool) {
+							a.s3TestStatus = ""
+							a.changeSettings(func(s *nativeSettings) { s.ImageHost.ForcePathStyle = on })
+						})
+					})
+					settingsRow(p, "上传失败时回退到本地", "断网或上传失败时自动保存到本地 assets 目录。", func() {
+						settingsToggle(p, "上传失败时回退到本地", !a.settings.ImageHost.DisableFallbackLocal, func(on bool) {
+							a.changeSettings(func(s *nativeSettings) { s.ImageHost.DisableFallbackLocal = !on })
+						})
+					})
+					ui.Row().Style(style.Width(style.Fill), style.MinHeight(48), style.Padding(8, 0, 12, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
+						btn := settingsFilled(p, "测试连接")
+						if a.s3TestBusy {
+							btn.Disabled(true).Style(style.Opacity(.5), style.Cursor(style.CursorDefault))
+						} else {
+							btn.OnClick(func() {
+								a.testS3Connection()
+							})
+						}
+						if a.s3TestStatus != "" {
+							ui.Text(a.s3TestStatus).Style(style.FontSize(scaledNum(11)), style.LineHeight(1.4), style.TextColor(p.muted), style.Grow(1), style.MinWidth(0))
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+func (a *nativeApp) viewSettingsAI() {
+	c := ui.Current()
+	ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 22, 0)).Children(func() {
+		ui.Text("AI 助手").Style(
+			style.FontSize(scaledNum(11)),
+			style.FontWeight(600),
+			style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
+			style.Margin(0, 0, 8, 2),
+		)
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Background(func() style.Color { return settingsColors(c.Theme().Dark).fill }),
+			style.Radius(10),
+			style.Padding(0, 16),
+		).Children(func() {
+			ui.Dynamic(func() {
+				_ = a.uiRev.Get()
+				p := settingsColors(c.Theme().Dark)
+				settingsRow(p, "启用 AI 写作助手", "选中文字时浮出改写入口，空行输入 / 可调用 AI 生成内容。", func() {
+					settingsToggle(p, "启用 AI 写作助手", a.settings.AI.Enabled, func(on bool) {
+						a.aiTestStatus = ""
+						a.changeSettings(func(s *nativeSettings) { s.AI.Enabled = on })
+					})
+				})
+			})
+			ui.Show(a.aiEnabledSig.Get, func() {
+				settingsInputRow("Base URL", "支持 OpenAI、DeepSeek、通义、OpenRouter 及本机 Ollama。", "https://api.openai.com/v1", a.aiBaseURLSig, false, func(v string) {
+					a.aiTestStatus = ""
+					a.changeSettings(func(s *nativeSettings) { s.AI.BaseURL = v })
+				})
+				settingsInputRow("API Key", "仅保存在本机 0600 权限文件中，本机 Ollama 可留空。", "sk-...", a.aiAPIKeySig, true, func(v string) {
+					a.aiTestStatus = ""
+					a.changeSettings(func(s *nativeSettings) { s.AI.APIKey = v })
+				})
+				// Model 支持直接输入，也可点击右侧刷新按钮拉取远端 /models 列表后搜索选择。
+				ui.Row().Style(style.Width(style.Fill), style.MinHeight(54), style.Padding(8, 0), style.Gap(16), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+						ui.Text("Model").Style(
+							style.FontSize(scaledNum(13)),
+							style.FontWeight(500),
+							style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).ink }),
+						)
+						ui.Text("可直接输入模型名，或点击右侧按钮拉取远端列表。").Style(
+							style.FontSize(scaledNum(11)),
+							style.LineHeight(1.4),
+							style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
+						)
+					})
+					ui.Row().Style(style.Width(scaledPx(260)), style.NoShrink(true), style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Box().Style(
+							style.Grow(1),
+							style.MinWidth(0),
+							style.Height(scaledPx(30)),
+							style.Position(style.Relative),
+						).Children(func() {
+							cb := ui.Combobox(a.aiModelSig, a.aiModelsSig.Get)
+							cb.Placeholder("输入或选择模型…").OnChange(func() {
+								a.aiTestStatus = ""
+								a.changeSettings(func(s *nativeSettings) { s.AI.Model = a.aiModelSig.Peek() })
+							})
+							cb.Style(
+								style.Width(style.Fill),
+								style.Height(style.Fill),
+								style.Radius(10),
+								style.BorderWidth(0),
+								style.Padding(0, 26, 0, 10),
+								style.FontSize(scaledNum(12)),
+								style.Dynamic(func() style.Attr {
+									p := settingsColors(c.Theme().Dark)
+									return style.Of(style.Background(p.fillStrong), style.TextColor(p.ink))
+								}),
+							).Label("选择或输入模型")
+							ui.Box().Style(
+								style.Position(style.Absolute),
+								style.Right(8),
+								style.Top(0),
+								style.Height(style.Fill),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+							).PassThrough(true).Children(func() {
+								ui.Icon(nativeIcons["chevron-down"]).Style(
+									style.Width(scaledPx(14)),
+									style.Height(scaledPx(14)),
+									style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
+								)
+							})
+						})
+						ui.Dynamic(func() {
+							_ = a.uiRev.Get()
+							p := settingsColors(c.Theme().Dark)
+							btn := settingsIconFilled(p, "refresh-cw", "拉取模型列表", "拉取远端模型列表")
+							if a.aiModelsBusy {
+								btn.Disabled(true).Style(style.Opacity(.45), style.Cursor(style.CursorDefault))
+							} else {
+								btn.OnClick(func() {
+									a.fetchAIModels()
+								})
+							}
+						})
+					})
+				})
+				ui.Dynamic(func() {
+					_ = a.uiRev.Get()
+					p := settingsColors(c.Theme().Dark)
+					ui.Row().Style(style.Width(style.Fill), style.MinHeight(48), style.Padding(8, 0, 12, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
+						btn := settingsFilled(p, "测试连接")
+						if a.aiTestBusy {
+							btn.Disabled(true).Style(style.Opacity(.5), style.Cursor(style.CursorDefault))
+						} else {
+							btn.OnClick(func() {
+								a.testAIConnection()
+							})
+						}
+						if a.aiTestStatus != "" {
+							ui.Text(a.aiTestStatus).Style(style.FontSize(scaledNum(11)), style.LineHeight(1.4), style.TextColor(p.muted), style.Grow(1), style.MinWidth(0))
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
 func (a *nativeApp) viewSettingsShortcuts() {
 	c := ui.Current()
 	ui.Row().Style(style.Width(style.Fill), style.Margin(0, 0, 16, 0), style.Gap(8), style.Align(style.Center)).Children(func() {
@@ -726,125 +1041,6 @@ func (a *nativeApp) viewSettingsShortcuts() {
 		if matched == 0 {
 			ui.Text("没有匹配的快捷键").Style(style.FontSize(scaledNum(12)), style.TextColor(p.muted), style.Padding(12, 0))
 		}
-	})
-}
-
-// viewShortcutHelpDialog 从统一快捷键注册表动态生成速查弹窗，支持实时搜索与跳转修改。
-func (a *nativeApp) viewShortcutHelpDialog() {
-	c := ui.Current()
-	ui.Dialog(a.shortcutHelpOpenSig, func(panel ui.Element) {
-		if mods, key, ok := parseShortcut(a.settings.Shortcuts.ShortcutHelp); ok {
-			panel.OverlayShortcut(mods, key, func() {
-				a.shortcutHelpOpen = false
-				a.notify()
-			})
-		}
-		mod := "Ctrl"
-		if runtime.GOOS == "darwin" {
-			mod = "⌘"
-		}
-		ui.Text("快捷键速查").Style(style.FontWeight(style.Bold), style.FontSize(scaledNum(20)))
-		ui.Text(fmt.Sprintf("显示当前系统与自定义绑定（Mod 对应 %s），点击条目可前往修改。", mod)).Style(
-			style.FontSize(scaledNum(12)),
-			style.TextColor(func() style.Color { return settingsColors(c.Theme().Dark).muted }),
-		)
-		ui.SearchField(a.shortcutHelpQuerySig).
-			Placeholder("搜索命令或快捷键…").
-			OnChange(func() { a.shortcutHelpQuery = a.shortcutHelpQuerySig.Peek() }).
-			Label("筛选速查快捷键").
-			Style(style.Width(500), style.Height(scaledPx(32)), style.Margin(6, 0)).
-			AutoFocus()
-		ui.ScrollView().Style(style.Width(500), style.MinHeight(0), style.MaxHeight(360), style.Padding(0, 8, 8, 0)).Children(func() {
-			ui.Dynamic(func() {
-				_ = a.uiRev.Get()
-				query := a.shortcutHelpQuerySig.Get()
-				a.shortcutHelpQuery = query
-				p := settingsColors(c.Theme().Dark)
-				categories := []string{"文件操作", "查找与视图", "Markdown 格式", "导出"}
-				matched := 0
-				for _, cat := range categories {
-					category := cat
-					var items []int
-					for i, item := range shortcutActions {
-						if item.category != category {
-							continue
-						}
-						if shortcutMatches(query, item.label, item.category, *a.settings.Shortcuts.binding(item.id)) {
-							items = append(items, i)
-						}
-					}
-					if len(items) == 0 {
-						continue
-					}
-					matched += len(items)
-					settingsGroup(p, category, func() {
-						for _, idx := range items {
-							item := shortcutActions[idx]
-							actionID := item.id
-							b := ui.ButtonBase().Key("help:"+actionID).Style(style.Width(style.Fill), style.Padding(8, 0), style.Gap(16), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label("速查：" + item.label)
-							b.Children(func() {
-								ui.Text(item.label).Style(style.FontSize(scaledNum(12)), style.TextColor(p.ink), style.Grow(1), style.MinWidth(0))
-								ui.Box().Style(style.Padding(3, 7), style.Radius(4), style.Background(p.fillStrong)).Children(func() {
-									ui.Text(formatShortcutDisplay(*a.settings.Shortcuts.binding(actionID))).Style(style.Font(sourceFontFamily), style.FontSize(scaledNum(10)), style.TextColor(p.ink))
-								})
-							})
-							b.OnClick(func() {
-								a.shortcutHelpOpen = false
-								a.settingsOn, a.settingsSection = true, "shortcuts"
-								a.shortcutOpen, a.shortcutAction = true, actionID
-								a.shortcutCandidate, a.shortcutStatus, a.shortcutRecording = "", "", false
-								a.notify()
-							})
-						}
-					})
-				}
-				// 固定编辑器内建快捷键（不参与自定义改键，仅作速查提示）。
-				fixed := []struct{ label, binding string }{
-					{"撤销", "Mod-z"},
-					{"重做", "Mod-Shift-z"},
-					{"在当前块后新建段落", "Mod-Enter"},
-					{"列表缩进 / 表格下一格", "Tab"},
-				}
-				var fixedHits []int
-				for i, item := range fixed {
-					if shortcutMatches(query, item.label, "编辑器内建", item.binding) {
-						fixedHits = append(fixedHits, i)
-					}
-				}
-				if len(fixedHits) > 0 {
-					matched += len(fixedHits)
-					settingsGroup(p, "编辑器内建", func() {
-						for _, idx := range fixedHits {
-							item := fixed[idx]
-							ui.Row().Key("help-fixed:"+item.label).Style(style.Width(style.Fill), style.Padding(8, 0), style.Gap(16), style.Align(style.Center)).Children(func() {
-								ui.Text(item.label).Style(style.FontSize(scaledNum(12)), style.TextColor(p.ink), style.Grow(1), style.MinWidth(0))
-								ui.Box().Style(style.Padding(3, 7), style.Radius(4), style.Background(p.fillStrong)).Children(func() {
-									ui.Text(formatShortcutDisplay(item.binding)).Style(style.Font(sourceFontFamily), style.FontSize(scaledNum(10)), style.TextColor(p.muted))
-								})
-							})
-						}
-					})
-				}
-				if matched == 0 {
-					ui.Text("没有匹配的快捷键").Style(style.FontSize(scaledNum(12)), style.TextColor(p.muted), style.Padding(12, 0))
-				}
-			})
-		})
-		ui.Row().Style(style.Width(500), style.Gap(8), style.Align(style.Center), style.Padding(8, 0, 0, 0)).Children(func() {
-			ui.Dynamic(func() {
-				p := settingsColors(c.Theme().Dark)
-				settingsLink(p, "前往快捷键设置").OnClick(func() {
-					a.shortcutHelpOpen = false
-					a.settingsOn, a.settingsSection = true, "shortcuts"
-					a.notify()
-				})
-				ui.Spacer()
-				settingsFilled(p, "关闭").OnClick(func() {
-					a.shortcutHelpOpen = false
-					a.notify()
-				})
-			})
-		})
 	})
 }
 
@@ -981,376 +1177,4 @@ func (a *nativeApp) clearData(label string) {
 			a.reloadNavigation()
 		})
 	})
-}
-
-// releaseNoteBlock 缓存更新日志解析后的块、纯文本和标题版本号判定，避免动画帧重复解析 Markdown。
-type releaseNoteBlock struct {
-	block     richtext.Block
-	text      string
-	isVersion bool
-}
-
-var releaseNotesCache struct {
-	mu       sync.Mutex
-	ready    bool
-	markdown string
-	blocks   []releaseNoteBlock
-}
-
-// parseReleaseNoteBlocks 允许测试统计 Markdown 解析次数，正式运行调用 richtext.Parse。
-var parseReleaseNoteBlocks = func(markdown string) []richtext.Block {
-	return richtext.Parse(markdown).Blocks()
-}
-
-func cachedReleaseNoteBlocks(markdown string) []releaseNoteBlock {
-	releaseNotesCache.mu.Lock()
-	defer releaseNotesCache.mu.Unlock()
-	if releaseNotesCache.ready && releaseNotesCache.markdown == markdown {
-		return releaseNotesCache.blocks
-	}
-	parsed := parseReleaseNoteBlocks(markdown)
-	items := make([]releaseNoteBlock, len(parsed))
-	for i, b := range parsed {
-		var sb strings.Builder
-		for _, r := range b.Runs {
-			sb.WriteString(r.Text)
-		}
-		text := sb.String()
-		isVersion := false
-		if b.Kind == richtext.Heading {
-			_, isVersion = parseVersion(text)
-		}
-		items[i] = releaseNoteBlock{
-			block:     b,
-			text:      text,
-			isVersion: isVersion,
-		}
-	}
-	releaseNotesCache.ready = true
-	releaseNotesCache.markdown = markdown
-	releaseNotesCache.blocks = items
-	return items
-}
-
-// viewReleaseNotes 把 Markdown 写成的更新日志排成小标题、段落与列表，不露出标记符号。
-func viewReleaseNotes(markdown string, muted style.Color) {
-	items := cachedReleaseNoteBlocks(markdown)
-	ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-		for i, item := range items {
-			b, text := item.block, item.text
-			switch b.Kind {
-			case richtext.Heading:
-				top := float32(10)
-				if i == 0 {
-					top = 0
-				}
-				// 跨版本升级时日志按版本分节，版本号标题比分类标题醒目一级。
-				if item.isVersion {
-					if i > 0 {
-						top = 18
-					}
-					ui.Text(text).Style(style.FontSize(scaledNum(16)), style.FontWeight(700), style.LineHeight(1.5), style.Margin(top, 0, 0, 0))
-					break
-				}
-				ui.Text(text).Style(style.FontSize(scaledNum(14)), style.FontWeight(600), style.LineHeight(1.5), style.Margin(top, 0, 0, 0))
-			case richtext.List, richtext.Task:
-				marker := "•"
-				if b.Ordered {
-					marker = strconv.Itoa(max(1, b.Start)) + "."
-				}
-				ui.Row().Key("note:"+strconv.Itoa(i)).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(8), style.Padding(0, 0, 0, float32(6+max(b.Level-1, 0)*16))).Children(func() {
-					ui.Text(marker).Style(style.FontSize(scaledNum(13)), style.LineHeight(1.8), style.TextColor(muted), style.NoShrink(true))
-					ui.Text(text).Style(style.FontSize(scaledNum(13)), style.LineHeight(1.8), style.Grow(1), style.MinWidth(0))
-				})
-			case richtext.Code:
-				ui.Text(strings.TrimRight(b.Code, "\n")).Style(style.Font(sourceFontFamily), style.FontSize(scaledNum(12)), style.LineHeight(1.7))
-			case richtext.Horizontal, richtext.Image:
-			case richtext.Raw:
-				ui.Text(strings.TrimSpace(b.Raw)).Style(style.FontSize(scaledNum(13)), style.LineHeight(1.8))
-			default:
-				if text != "" {
-					ui.Text(text).Style(style.FontSize(scaledNum(13)), style.LineHeight(1.8))
-				}
-			}
-		}
-	})
-}
-
-// drawScrollFade 在可滚动卡片的上下边缘叠加同底色渐变遮罩，避免文字半行硬切并提示可继续滚动；
-// 右侧留出滚动条区域，避免遮暗滚动条滑块。
-func drawScrollFade(painter *ui.Painter, r ui.Rect, radius float32, bg style.Color, scrollY, scrollMaxY, rightInset float32) {
-	w := r.W - rightInset
-	if w <= 0 || r.H <= 0 {
-		return
-	}
-	showTop := scrollY > 1
-	showBottom := scrollMaxY > 1 && scrollY < scrollMaxY-1
-	if !showTop && !showBottom {
-		return
-	}
-	clear := bg.Alpha(0)
-	painter.Clip(r, radius, func() {
-		if showTop {
-			h := min(float32(24), r.H/3)
-			painter.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: w, H: h}, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: bg, At: 0},
-					{Color: bg, At: 0.2},
-					{Color: clear, At: 1},
-				},
-			}, 0)
-		}
-		if showBottom {
-			h := min(float32(36), r.H/3)
-			painter.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - h, W: w, H: h}, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: clear, At: 0},
-					{Color: bg, At: 0.8},
-					{Color: bg, At: 1},
-				},
-			}, 0)
-		}
-	})
-}
-
-// updateProgress 返回更新窗口的提示文字与进度（0–1）。shown 为 false 时不画进度条，
-// fraction 为负表示还不知道总大小。
-func (a *nativeApp) updateProgress(installed bool) (hint string, fraction float64, shown bool) {
-	switch {
-	case installed:
-		return "更新已安装，重启应用即可使用新版本。", 1, true
-	case a.updateError != "":
-		return a.updateError, 0, false
-	case !a.updateDownloading:
-		return "安装完成后可重启应用以使用新版本，重启前会检查未保存的文档。", 0, false
-	case a.updateTotal <= 0 && a.updateDownloaded <= 0:
-		return "正在连接下载，请稍候…", -1, true
-	case a.updateTotal <= 0:
-		return "正在下载更新，请稍候…", -1, true
-	case a.updateDownloaded >= a.updateTotal:
-		// 下载结束不代表安装成功：保留满格进度，等待签名校验与替换完成。
-		return "下载完成，正在校验并安装更新…", 1, true
-	}
-	fraction = float64(a.updateDownloaded) / float64(a.updateTotal)
-	return fmt.Sprintf("正在下载更新… %d%%", int(fraction*100)), fraction, true
-}
-
-// viewUpdateDialog 展示新版本的更新日志；确认后下载安装并显示进度，装好后可直接重启。
-// 它挂在主视图上，书写界面和设置页里都能弹出。
-func (a *nativeApp) viewUpdateDialog() {
-	c := ui.Current()
-	ui.Dialog(a.updateOpenSig, func(panel ui.Element) {
-		if a.updates == nil {
-			return
-		}
-		status := a.updates.Status()
-		version := status.Version
-		if version == "" {
-			version = "开发版"
-		}
-		ui.Text("发现新版本 "+status.Available).Style(style.FontWeight(style.Bold), style.FontSize(scaledNum(18)))
-		ui.Text("当前版本："+version).Style(style.FontSize(scaledNum(12)), style.TextColor(style.Palette.TextMuted))
-		ui.Text("更新日志").Style(style.FontSize(scaledNum(13)), style.FontWeight(600))
-		var notesBg style.Color
-		var notesScrollY, notesScrollMaxY float32
-		var notesBox ui.Element
-		notesBox = ui.ScrollView().
-			Style(
-				style.Width(500),
-				style.MinHeight(0),
-				style.MaxHeight(320),
-				style.Padding(16, 20, 22, 16),
-				style.Radius(8),
-				style.Background(func() style.Color { return settingsColors(c.Theme().Dark).fillStrong }),
-			).
-			TrackScroll(a.updateNotesScroll).KeepScrollbars(true).
-			DrawOver(func(painter *ui.Painter, r ui.Rect) {
-				drawScrollFade(painter, r, 8, notesBg, notesScrollY, notesScrollMaxY, 14)
-			}).
-			Ref(&notesBox)
-		notesBox.Children(func() {
-			ui.Dynamic(func() {
-				_ = a.uiRev.Get()
-				curNotes := a.updates.Status().Notes
-				if curNotes == "" {
-					curNotes = "此版本未提供更新日志。"
-				}
-				viewReleaseNotes(curNotes, settingsColors(c.Theme().Dark).muted)
-			})
-		})
-		ui.Effect(func() {
-			notesBg = settingsColors(c.Theme().Dark).fillStrong
-			if a.updateNotesScroll != nil {
-				notesScrollY = a.updateNotesScroll.Y()
-				notesScrollMaxY = a.updateNotesScroll.MaxY()
-			}
-			if notesBox.Valid() {
-				notesBox.Repaint()
-			}
-		})
-		ui.Dynamic(func() {
-			_ = a.uiRev.Get()
-			curP := settingsColors(c.Theme().Dark)
-			curStatus := a.updates.Status()
-			hint, fraction, shown := a.updateProgress(curStatus.Installed)
-			ui.Text(hint).Style(style.FontSize(scaledNum(12)), style.LineHeight(1.6), style.TextColor(curP.muted), style.Width(500))
-			if shown {
-				accent := curP.accent
-				track := curP.fillStrong
-				frac := fraction
-				ui.Box().Style(style.Width(500), style.Height(6), style.NoShrink(true)).Label("更新下载进度").Draw(func(painter *ui.Painter, r ui.Rect) {
-					painter.Fill(r, track, 3)
-					bar := ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(frac), H: r.H}
-					if frac < 0 {
-						phase := float32(painter.Now().UnixMilli()%1400) / 1400
-						bar.W = r.W * .3
-						bar.X = r.X + (r.W-bar.W)*phase
-						painter.RepaintAfter(40 * time.Millisecond)
-					}
-					if bar.W > 0 {
-						painter.Fill(bar, accent, 3)
-					}
-				})
-			}
-			ui.Row().Style(style.Width(500), style.NoShrink(true), style.Gap(8), style.Justify(style.End)).Children(func() {
-				later := "取消"
-				if curStatus.Installed {
-					later = "稍后"
-				}
-				ui.Button(later).Style(style.BorderWidth(0), style.BorderColor(style.Transparent), style.Cursor(style.CursorPointer)).OnClick(func() {
-					a.dismissUpdate()
-				})
-				if curStatus.Installed {
-					ui.PrimaryButton("重启应用").Style(style.Cursor(style.CursorPointer)).OnClick(func() {
-						if err := a.updates.Restart(); err != nil {
-							a.updateError = err.Error()
-							a.notify()
-						}
-					})
-				} else {
-					attrs := []style.Attr{}
-					if !a.updateDownloading {
-						attrs = append(attrs, style.Cursor(style.CursorPointer))
-					}
-					upgrade := ui.PrimaryButton("确定升级").Disabled(a.updateDownloading).Style(attrs...)
-					upgrade.OnClick(func() {
-						a.installUpdate()
-					})
-				}
-			})
-		})
-	})
-}
-
-// viewShortcutDialog 是快捷键设置对话框：选择动作、录制组合键、校验冲突后应用。
-func (a *nativeApp) viewShortcutDialog() {
-	c := ui.Current()
-	ui.Dialog(a.shortcutOpenSig, func(panel ui.Element) {
-		ui.Dynamic(func() {
-			_ = a.uiRev.Get()
-			p := settingsColors(c.Theme().Dark)
-			mod := "Ctrl"
-			if runtime.GOOS == "darwin" {
-				mod = "⌘"
-			}
-			ui.Text("快捷键设置").Style(style.Font(`"Newsreader", "Songti SC", "STSong", serif`), style.FontSize(scaledNum(26)))
-			ui.Text(fmt.Sprintf("选择动作，然后录制组合键。Mod 在本机对应 %s。", mod)).Style(style.FontSize(scaledNum(12)), style.LineHeight(1.8), style.TextColor(p.muted))
-			ui.Text("动作").Style(style.FontSize(scaledNum(12)), style.Margin(10, 0, 0, 0))
-			settingsSelect(p, "动作", shortcutLabel(a.shortcutAction), 424, shortcutActionLabels, func(i int) {
-				a.shortcutAction, a.shortcutCandidate, a.shortcutStatus, a.shortcutRecording = shortcutActions[i].id, "", "", false
-				a.notify()
-			})
-			current := a.settings.Shortcuts.binding(a.shortcutAction)
-			if current == nil {
-				return
-			}
-			ui.Text("当前绑定："+*current).Style(style.Font(sourceFontFamily), style.FontSize(scaledNum(11)), style.TextColor(p.muted), style.Margin(6, 0))
-			text := "点击录制组合键"
-			if a.shortcutCandidate != "" {
-				text = a.shortcutCandidate
-			} else if a.shortcutRecording {
-				text = "请按下组合键…"
-			}
-			accent := p.accent
-			recBG := p.fillStrong
-			if a.shortcutRecording || a.shortcutCandidate != "" {
-				recBG = p.selected
-			}
-			var recorder ui.Element
-			recorder = ui.ButtonBase().Style(style.Width(424), style.MinHeight(62), style.Radius(10), style.Background(recBG), style.Cursor(style.CursorPointer)).Label("录制组合键").Focusable().Ref(&recorder)
-			recorder.Children(func() {
-				ui.Text(text).Style(style.Font(sourceFontFamily), style.FontSize(scaledNum(13)), style.TextColor(p.ink))
-			})
-			recorder.OnClick(func() {
-				a.shortcutRecording, a.shortcutCandidate, a.shortcutStatus = true, "", ""
-				a.notify()
-			})
-			if a.shortcutRecording {
-				recorder.AutoFocus()
-				recorder.OnKey(func(ev ui.KeyEvent) bool {
-					if ev.Key == ui.KeyEscape {
-						return false
-					}
-					a.recordShortcut(recordedShortcut(ev.Mods, ev.Key))
-					return true
-				})
-			}
-			ui.Text("至少包含一个 Mod、Ctrl、Meta 或 Alt；Escape 返回。").Style(style.FontSize(scaledNum(12)), style.LineHeight(1.8), style.TextColor(p.muted))
-			ui.Text(a.shortcutStatus).Style(style.FontSize(scaledNum(12)), style.TextColor(p.muted), style.MinHeight(24), style.Width(424))
-			ui.Row().Style(style.Width(424), style.Gap(8), style.Justify(style.End), style.Padding(18, 0, 0, 0)).Children(func() {
-				settingsFilled(p, "恢复默认").OnClick(func() {
-					a.changeSettings(func(s *nativeSettings) { s.Shortcuts = defaultNativeShortcuts() })
-					a.shortcutCandidate, a.shortcutRecording, a.shortcutStatus = "", false, "绑定已生效并保存。"
-					a.notify()
-				})
-				applyAttrs := []style.Attr{style.Radius(10), style.Padding(7, 10), style.Background(accent)}
-				if a.shortcutCandidate == "" {
-					applyAttrs = append(applyAttrs, style.Opacity(.45))
-				} else {
-					applyAttrs = append(applyAttrs, style.Cursor(style.CursorPointer))
-				}
-				apply := ui.ButtonBase().Style(applyAttrs...).Label("应用绑定").Disabled(a.shortcutCandidate == "")
-				apply.Children(func() {
-					ui.Text("应用绑定").Style(style.FontSize(scaledNum(11)), style.TextColor(style.Palette.AccentText))
-				})
-				apply.OnClick(func() {
-					if a.shortcutCandidate == "" {
-						return
-					}
-					action, candidate := a.shortcutAction, a.shortcutCandidate
-					a.changeSettings(func(s *nativeSettings) { *s.Shortcuts.binding(action) = candidate })
-					a.shortcutCandidate, a.shortcutRecording, a.shortcutStatus = "", false, "绑定已生效并保存。"
-					a.notify()
-				})
-				settingsFilled(p, "返回").OnClick(func() {
-					a.shortcutOpen = false
-					a.shortcutRecording = false
-					a.notify()
-				})
-			})
-		})
-	})
-}
-
-// recordShortcut 校验一次录制到的组合键，可用时成为待应用的候选。
-func (a *nativeApp) recordShortcut(raw string) {
-	if raw == "" {
-		return // 只按了修饰键，继续等待
-	}
-	a.shortcutCandidate = ""
-	shortcut, problem := validateShortcut(raw)
-	if problem != "" {
-		a.shortcutStatus = problem
-		a.notify()
-		return
-	}
-	if other := shortcutConflict(a.settings.Shortcuts, a.shortcutAction, shortcut); other != "" {
-		a.shortcutStatus = "与“" + shortcutLabel(other) + "”冲突，请录制其他组合键。"
-		a.notify()
-		return
-	}
-	a.shortcutCandidate, a.shortcutRecording, a.shortcutStatus = shortcut, false, "组合键可用，点击应用绑定。"
-	a.notify()
 }

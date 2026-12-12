@@ -43,16 +43,39 @@ func (e *Editor) SetReadOnly(on bool) {
 // ReadOnly 报告是否处于阅读模式。
 func (e *Editor) ReadOnly() bool { return e.readOnly }
 
-// SetOpenLink 设置打开链接的回调。只会收到 http、https 与 mailto 地址。
+// SetOpenLink 设置打开外部链接的回调。只会收到 http、https 与 mailto 地址。
 func (e *Editor) SetOpenLink(fn func(url string)) { e.openLink = fn }
 
-// openable 只放行交给系统打开的链接协议。
+// SetOpenDocument 设置打开相对路径 Markdown 文档链接的回调。
+func (e *Editor) SetOpenDocument(fn func(relPath string)) { e.openDoc = fn }
+
+// SetOpenImage 设置双击正文图片时的回调，供桌面层打开灯箱预览。
+func (e *Editor) SetOpenImage(fn func(pic *Picture, alt string)) { e.openImage = fn }
+
+// isRelativeMarkdownLink 报告 raw 是否为不含协议和盘符的相对 Markdown 文件路径（允许附带 # 锚点）。
+func isRelativeMarkdownLink(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "\x00\\:") || strings.HasPrefix(s, "/") {
+		return false
+	}
+	if i := strings.IndexAny(s, "#?"); i >= 0 {
+		s = s[:i]
+	}
+	low := strings.ToLower(s)
+	return strings.HasSuffix(low, ".md") || strings.HasSuffix(low, ".markdown")
+}
+
+// openable 只放行交给系统打开的安全外部链接协议。
 func openable(url string) bool {
 	low := strings.ToLower(strings.TrimSpace(url))
 	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "mailto:") {
 		return false
 	}
 	return safeURL(url, false)
+}
+
+func (e *Editor) linkOpenable(url string) bool {
+	return openable(url) || (e.openDoc != nil && isRelativeMarkdownLink(url))
 }
 
 // hotAt 返回内容坐标下的可点击内容，不考虑当前模式是否允许触发。
@@ -105,7 +128,7 @@ func (e *Editor) hotAt(x, y float32) hot {
 			if span.footnote != "" {
 				return hot{kind: hotFootRef, value: span.footnote, block: ln.block}
 			}
-			if span.linkSafe && openable(span.link) {
+			if span.linkSafe && e.linkOpenable(span.link) {
 				return hot{kind: hotLink, value: span.link, block: ln.block}
 			}
 		}
@@ -129,6 +152,7 @@ func (e *Editor) clickable(h hot, mods ui.Modifiers) bool {
 // updatePointer 按指针位置决定是否显示小手，返回是否有变化。
 func (e *Editor) updatePointer(x, y float32, mods ui.Modifiers) bool {
 	hand := false
+	codeIdx := -1
 	if !e.dragging {
 		switch h := e.hotAt(x, y); h.kind {
 		case hotTask:
@@ -138,9 +162,26 @@ func (e *Editor) updatePointer(x, y float32, mods ui.Modifiers) bool {
 		default:
 			hand = e.clickable(h, mods)
 		}
+		if !e.sourceMode {
+			for i := range e.lay.blocks {
+				b := e.lay.blocks[i]
+				if b.kind != richtext.Code {
+					continue
+				}
+				if x >= b.x && x <= b.x+b.w && y >= b.y && y <= b.y+b.h {
+					codeIdx = b.index
+					break
+				}
+			}
+		}
 	}
 	changed := hand != e.hand
 	e.hand = hand
+	if codeIdx != e.hoverCodeIdx {
+		e.hoverCodeIdx = codeIdx
+		e.touch()
+		changed = true
+	}
 	return changed
 }
 
@@ -172,6 +213,10 @@ func (e *Editor) activate(c *ui.Context, h hot) {
 			e.reveal = true
 		}
 	case hotLink:
+		if e.openDoc != nil && isRelativeMarkdownLink(h.value) {
+			e.openDoc(h.value)
+			return
+		}
 		if !openable(h.value) {
 			return
 		}

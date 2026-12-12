@@ -49,7 +49,7 @@ func Run() {
 			mygo.App.SetMenu(nativeApplicationMenu(app))
 		}
 		win.OnFileDrop(func(e *mygo.FileDropEvent) {
-			app.enqueueOpen(e.Paths)
+			app.handleFileDrop(e.Paths)
 		})
 		startNativeVerification(win, app)
 		updates.restartFn = installNativeCloseHandler(win, app)

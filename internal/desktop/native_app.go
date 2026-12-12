@@ -17,6 +17,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"leafmark/internal/ai"
+	"leafmark/internal/assets"
 	"leafmark/internal/documents"
 	"leafmark/internal/exporttheme"
 	"leafmark/internal/nativeeditor"
@@ -65,10 +67,15 @@ type nativeSettings struct {
 	SidebarWidth float32            `json:"sidebarWidth"` // 侧栏宽度，含四周外边距
 	Export       exporttheme.Config `json:"export"`
 	Shortcuts    nativeShortcuts    `json:"shortcuts"`
+	ImageHost    assets.S3Config    `json:"imageHost"`
+	AI           ai.Config          `json:"ai"`
 }
 
 func defaultNativeSettings() nativeSettings {
-	return nativeSettings{Font: "newsreader", FontSize: 16, LineHeight: 1.4, ReadingWidth: "comfort", Theme: "system", AutoSave: true, SidebarWidth: sidebarDefaultWidth, Export: exporttheme.DefaultConfig(), Shortcuts: defaultNativeShortcuts()}
+	return nativeSettings{
+		Font: "newsreader", FontSize: 16, LineHeight: 1.4, ReadingWidth: "comfort", Theme: "system", AutoSave: true, SidebarWidth: sidebarDefaultWidth,
+		Export: exporttheme.DefaultConfig(), Shortcuts: defaultNativeShortcuts(),
+	}
 }
 
 // editorFonts 是四种内置正文字体预设的回退列表；空串表示编辑器内置的默认列表。
@@ -215,6 +222,24 @@ func (s nativeSettings) normalized() nativeSettings {
 	}
 	out.Export = s.Export.Normalized()
 	out.Shortcuts = checkedShortcuts(s.Shortcuts)
+	out.ImageHost = assets.S3Config{
+		Enabled:         s.ImageHost.Enabled,
+		Endpoint:        strings.TrimSpace(s.ImageHost.Endpoint),
+		Bucket:          strings.TrimSpace(s.ImageHost.Bucket),
+		Region:          strings.TrimSpace(s.ImageHost.Region),
+		AccessKeyID:     strings.TrimSpace(s.ImageHost.AccessKeyID),
+		SecretAccessKey: strings.TrimSpace(s.ImageHost.SecretAccessKey),
+		PublicURL:       strings.TrimSpace(s.ImageHost.PublicURL),
+		PathPrefix:      strings.TrimSpace(s.ImageHost.PathPrefix),
+		ForcePathStyle:       s.ImageHost.ForcePathStyle,
+		DisableFallbackLocal: s.ImageHost.DisableFallbackLocal,
+	}
+	out.AI = ai.Config{
+		Enabled: s.AI.Enabled,
+		BaseURL: strings.TrimSpace(s.AI.BaseURL),
+		Model:   strings.TrimSpace(s.AI.Model),
+		APIKey:  strings.TrimSpace(s.AI.APIKey),
+	}
 	return out
 }
 
@@ -280,6 +305,25 @@ type nativeApp struct {
 	paletteQuerySig      *ui.Signal[string]
 	quickOpenSig         *ui.Signal[bool]
 	quickQuerySig        *ui.Signal[string]
+	wsSearchOpenSig      *ui.Signal[bool]
+	wsSearchQuerySig     *ui.Signal[string]
+	s3EnabledSig         *ui.Signal[bool]
+	s3EndpointSig        *ui.Signal[string]
+	s3BucketSig          *ui.Signal[string]
+	s3RegionSig          *ui.Signal[string]
+	s3AccessKeySig       *ui.Signal[string]
+	s3SecretKeySig       *ui.Signal[string]
+	s3PublicURLSig       *ui.Signal[string]
+	s3PathPrefixSig      *ui.Signal[string]
+	aiEnabledSig         *ui.Signal[bool]
+	aiBaseURLSig         *ui.Signal[string]
+	aiModelSig           *ui.Signal[string]
+	aiModelsSig          *ui.Signal[[]string]
+	aiAPIKeySig          *ui.Signal[string]
+	aiOpenSig            *ui.Signal[bool]
+	aiPromptSig          *ui.Signal[string]
+	aiResultSig          *ui.Signal[string]
+	lightboxOpenSig      *ui.Signal[bool]
 	updateOpenSig        *ui.Signal[bool]
 	fontLabelSig         *ui.Signal[string]
 	fontOptionsSig       *ui.Signal[[]string]
@@ -287,6 +331,9 @@ type nativeApp struct {
 	tabs          []*nativeTab
 	closedTabs    []string // 最近关闭的磁盘文档路径栈，供 Mod+Shift+T 恢复
 	current       int
+	tabDragID     string  // 正在拖动排序的标签 ID
+	tabDragStartX float32 // 最近一次交换或按下时的窗口横坐标
+	tabDragMoved  bool    // 本次拖动是否实际改变了标签顺序
 	visibleTabID  string // 仅在切换标签时滚动定位，允许用户自由横向浏览。
 	tabScroll     *ui.ScrollState
 	sidebar       float32
@@ -392,9 +439,15 @@ type nativeApp struct {
 	paletteOpen  bool
 	paletteQuery string
 	paletteIndex int
-	quickOpen    bool
-	quickQuery   string
-	quickIndex   int
+	quickOpen       bool
+	quickQuery      string
+	quickIndex      int
+	wsSearchOpen    bool
+	wsSearchQuery   string
+	wsSearchIndex   int
+	wsSearchGen     uint64
+	wsSearchBusy    bool
+	wsSearchResults []workspace.SearchMatch
 
 	// 设置页的临时状态。
 	updateNote          string
@@ -408,6 +461,32 @@ type nativeApp struct {
 	updateNotesScroll   *ui.ScrollState
 	confirmClear        string
 	settingsStatus      string
+	s3TestBusy          bool
+	s3TestStatus        string
+	aiTestBusy          bool
+	aiTestStatus        string
+	aiModels            []string
+	aiModelsBusy        bool
+
+	// AI 写作助手弹窗状态。
+	aiOpen    bool
+	aiMode    string // "rewrite" 或 "generate"
+	aiAction  string
+	aiTabID   string
+	aiSource  string
+	aiContext string
+	aiPrompt  string
+	aiResult  string
+	aiError   string
+	aiBusy    bool
+	aiGen     uint64
+	aiCancel  context.CancelFunc
+
+	// 图片灯箱预览状态。
+	lightboxOpen bool
+	lightboxPic  *nativeeditor.Picture
+	lightboxAlt  string
+	lightboxZoom float32
 	shortcutOpen        bool
 	shortcutAction      string
 	shortcutCandidate   string
@@ -423,14 +502,18 @@ type nativeApp struct {
 	rawOK   func(string)
 }
 
-func newNativeApp(files *Files, workspace *Workspace, assets *Assets, updates *Updates) *nativeApp {
-	return &nativeApp{
-		files: files, workspace: workspace, assets: assets, updates: updates,
+func newNativeApp(files *Files, workspace *Workspace, assetStore *Assets, updates *Updates) *nativeApp {
+	app := &nativeApp{
+		files: files, workspace: workspace, assets: assetStore, updates: updates,
 		sidebar: 248, settings: defaultNativeSettings(),
 		tabScroll: ui.NewScrollState(), updateNotesScroll: ui.NewScrollState(),
 		openDirs: map[string]bool{}, saveGen: map[string]uint64{}, saving: map[string]bool{}, conflicts: map[string]bool{},
 		editedAt: map[string]time.Time{}, seenText: map[string]string{},
 	}
+	if assetStore != nil {
+		assetStore.SetS3Config(app.settings.ImageHost)
+	}
+	return app
 }
 
 func (a *nativeApp) ensureSignals() {
@@ -469,6 +552,25 @@ func (a *nativeApp) ensureSignals() {
 	a.paletteQuerySig = ui.NewSignal(a.paletteQuery)
 	a.quickOpenSig = ui.NewSignal(a.quickOpen)
 	a.quickQuerySig = ui.NewSignal(a.quickQuery)
+	a.wsSearchOpenSig = ui.NewSignal(a.wsSearchOpen)
+	a.wsSearchQuerySig = ui.NewSignal(a.wsSearchQuery)
+	a.s3EnabledSig = ui.NewSignal(a.settings.ImageHost.Enabled)
+	a.s3EndpointSig = ui.NewSignal(a.settings.ImageHost.Endpoint)
+	a.s3BucketSig = ui.NewSignal(a.settings.ImageHost.Bucket)
+	a.s3RegionSig = ui.NewSignal(a.settings.ImageHost.Region)
+	a.s3AccessKeySig = ui.NewSignal(a.settings.ImageHost.AccessKeyID)
+	a.s3SecretKeySig = ui.NewSignal(a.settings.ImageHost.SecretAccessKey)
+	a.s3PublicURLSig = ui.NewSignal(a.settings.ImageHost.PublicURL)
+	a.s3PathPrefixSig = ui.NewSignal(a.settings.ImageHost.PathPrefix)
+	a.aiEnabledSig = ui.NewSignal(a.settings.AI.Enabled)
+	a.aiBaseURLSig = ui.NewSignal(a.settings.AI.BaseURL)
+	a.aiModelSig = ui.NewSignal(a.settings.AI.Model)
+	a.aiModelsSig = ui.NewSignalFunc(buildAIModelOptions(a.settings.AI.Model, a.aiModels), slices.Equal)
+	a.aiAPIKeySig = ui.NewSignal(a.settings.AI.APIKey)
+	a.aiOpenSig = ui.NewSignal(a.aiOpen)
+	a.aiPromptSig = ui.NewSignal(a.aiPrompt)
+	a.aiResultSig = ui.NewSignal(a.aiResult)
+	a.lightboxOpenSig = ui.NewSignal(a.lightboxOpen)
 	a.updateOpenSig = ui.NewSignal(a.updateOpen)
 	a.fontLabelSig = ui.NewSignal(fontDisplayLabel(a.settings.Font))
 	a.fontOptionsSig = ui.NewSignalFunc(buildFontOptions(a.settings.Font, a.systemFonts), slices.Equal)
@@ -527,6 +629,30 @@ func (a *nativeApp) syncSignals() {
 	setIfChanged(a.paletteQuerySig, a.paletteQuery)
 	setIfChanged(a.quickOpenSig, a.quickOpen)
 	setIfChanged(a.quickQuerySig, a.quickQuery)
+	setIfChanged(a.wsSearchOpenSig, a.wsSearchOpen)
+	setIfChanged(a.wsSearchQuerySig, a.wsSearchQuery)
+	setIfChanged(a.s3EnabledSig, a.settings.ImageHost.Enabled)
+	setIfChanged(a.s3EndpointSig, a.settings.ImageHost.Endpoint)
+	setIfChanged(a.s3BucketSig, a.settings.ImageHost.Bucket)
+	setIfChanged(a.s3RegionSig, a.settings.ImageHost.Region)
+	setIfChanged(a.s3AccessKeySig, a.settings.ImageHost.AccessKeyID)
+	setIfChanged(a.s3SecretKeySig, a.settings.ImageHost.SecretAccessKey)
+	setIfChanged(a.s3PublicURLSig, a.settings.ImageHost.PublicURL)
+	setIfChanged(a.s3PathPrefixSig, a.settings.ImageHost.PathPrefix)
+	setIfChanged(a.aiEnabledSig, a.settings.AI.Enabled)
+	setIfChanged(a.aiBaseURLSig, a.settings.AI.BaseURL)
+	setIfChanged(a.aiModelSig, a.settings.AI.Model)
+	if a.aiModelsSig != nil {
+		next := buildAIModelOptions(a.settings.AI.Model, a.aiModels)
+		if !slices.Equal(a.aiModelsSig.Peek(), next) {
+			a.aiModelsSig.Set(next)
+		}
+	}
+	setIfChanged(a.aiAPIKeySig, a.settings.AI.APIKey)
+	setIfChanged(a.aiOpenSig, a.aiOpen)
+	setIfChanged(a.aiPromptSig, a.aiPrompt)
+	setIfChanged(a.aiResultSig, a.aiResult)
+	setIfChanged(a.lightboxOpenSig, a.lightboxOpen)
 	setIfChanged(a.updateOpenSig, a.updateOpen)
 	setIfChanged(a.fontLabelSig, fontDisplayLabel(a.settings.Font))
 	if a.fontOptionsSig != nil {
@@ -686,6 +812,53 @@ func (a *nativeApp) attachPasteImage(editor documentEditor, id string) {
 	}
 	store := a.assets
 	setter.SetPasteImage(func(raw []byte) (string, bool) {
+		if a.settings.ImageHost.Enabled {
+			// 启用 S3 图床时转后台异步上传，避免网络请求阻塞 UI 主线程。
+			payload := append([]byte(nil), raw...)
+			var done atomic.Bool
+			time.AfterFunc(600*time.Millisecond, func() {
+				if done.Load() {
+					return
+				}
+				a.update(func() {
+					if !done.Load() {
+						a.notice = "正在上传图片…"
+						a.notify()
+					}
+				})
+			})
+			go func() {
+				res, err := store.SaveClipboardImage(id, payload)
+				done.Store(true)
+				a.update(func() {
+					if err != nil || res == nil {
+						if err != nil {
+							a.notice = err.Error()
+						}
+						return
+					}
+					target := res.Path
+					if target == "" {
+						target = res.DataURI
+					}
+					if target == "" {
+						return
+					}
+					cur := a.tabByID(id)
+					if cur == nil || cur.editor == nil || a.reading {
+						return
+					}
+					cur.editor.InsertImage("", target)
+					a.syncEditor(cur)
+					if res.Warning != "" {
+						a.notice = res.Warning
+					} else {
+						a.notice = "图片已上传并插入"
+					}
+				})
+			}()
+			return "", false
+		}
 		res, err := store.SaveClipboardImage(id, raw)
 		if err != nil || res == nil {
 			if err != nil {
@@ -693,6 +866,10 @@ func (a *nativeApp) attachPasteImage(editor documentEditor, id string) {
 				a.notify()
 			}
 			return "", false
+		}
+		if res.Warning != "" {
+			a.notice = res.Warning
+			a.notify()
 		}
 		target := res.Path
 		if target == "" {
@@ -707,17 +884,29 @@ func (a *nativeApp) attachPasteImage(editor documentEditor, id string) {
 
 func (a *nativeApp) connectEditor(editor documentEditor) {
 	if links, ok := editor.(interface{ SetOpenLink(func(string)) }); ok {
-		links.SetOpenLink(func(url string) {
-			if err := validateExternalURL(url); err != nil {
+		links.SetOpenLink(func(rawURL string) {
+			if err := validateExternalURL(rawURL); err != nil {
 				a.notice = err.Error()
 				a.notify()
 				return
 			}
 			go func() {
-				if err := mygo.Shell.OpenExternal(url); err != nil {
+				if err := mygo.Shell.OpenExternal(rawURL); err != nil {
 					a.update(func() { a.notice = err.Error() })
 				}
 			}()
+		})
+	}
+	if docs, ok := editor.(interface{ SetOpenDocument(func(string)) }); ok {
+		docs.SetOpenDocument(func(relPath string) {
+			a.openRelativeMarkdownLink(relPath)
+		})
+	}
+	if imgs, ok := editor.(interface {
+		SetOpenImage(func(*nativeeditor.Picture, string))
+	}); ok {
+		imgs.SetOpenImage(func(pic *nativeeditor.Picture, alt string) {
+			a.openLightbox(pic, alt)
 		})
 	}
 	if raw, ok := editor.(rawEditor); ok {
@@ -816,12 +1005,101 @@ func (a *nativeApp) boot() {
 }
 
 func (a *nativeApp) applySettings() {
+	if a.assets != nil {
+		a.assets.SetS3Config(a.settings.ImageHost)
+	}
 	for _, tab := range a.tabs {
 		if tab.editor != nil {
 			a.configureEditor(tab.editor)
 		}
 	}
 	a.notify()
+}
+
+func (a *nativeApp) testS3Connection() {
+	if a.s3TestBusy {
+		return
+	}
+	cfg := a.settings.ImageHost
+	a.s3TestBusy = true
+	a.s3TestStatus = "正在测试连接…"
+	a.notify()
+	go func() {
+		err := assets.TestS3Connection(context.Background(), cfg)
+		a.update(func() {
+			a.s3TestBusy = false
+			if err != nil {
+				a.s3TestStatus = err.Error()
+			} else {
+				a.s3TestStatus = "连接成功，配置可用。"
+			}
+			a.notify()
+		})
+	}()
+}
+
+func buildAIModelOptions(current string, remote []string) []string {
+	out := make([]string, 0, len(remote)+1)
+	cur := strings.TrimSpace(current)
+	hasCur := cur == ""
+	for _, m := range remote {
+		if m == cur {
+			hasCur = true
+		}
+		out = append(out, m)
+	}
+	if !hasCur {
+		out = append([]string{cur}, out...)
+	}
+	return out
+}
+
+func (a *nativeApp) fetchAIModels() {
+	if a.aiModelsBusy {
+		return
+	}
+	cfg := a.settings.AI
+	a.aiModelsBusy = true
+	a.aiTestStatus = "正在拉取模型列表…"
+	a.notify()
+	go func() {
+		models, err := ai.ListModels(context.Background(), cfg)
+		a.update(func() {
+			a.aiModelsBusy = false
+			if err != nil {
+				a.aiTestStatus = err.Error()
+			} else {
+				a.aiModels = models
+				if strings.TrimSpace(a.settings.AI.Model) == "" && len(models) > 0 {
+					a.changeSettings(func(s *nativeSettings) { s.AI.Model = models[0] })
+				}
+				a.aiTestStatus = fmt.Sprintf("已获取 %d 个可用模型。", len(models))
+			}
+			a.notify()
+		})
+	}()
+}
+
+func (a *nativeApp) testAIConnection() {
+	if a.aiTestBusy {
+		return
+	}
+	cfg := a.settings.AI
+	a.aiTestBusy = true
+	a.aiTestStatus = "正在测试连接…"
+	a.notify()
+	go func() {
+		err := ai.TestConnection(context.Background(), cfg)
+		a.update(func() {
+			a.aiTestBusy = false
+			if err != nil {
+				a.aiTestStatus = err.Error()
+			} else {
+				a.aiTestStatus = "连接成功，模型响应正常。"
+			}
+			a.notify()
+		})
+	}()
 }
 
 // configureEditor 把当前设置应用到一个编辑器。排版相关的方法只有真实编辑器实现。
@@ -920,6 +1198,29 @@ func (a *nativeApp) reopenClosedTab() {
 	a.notify()
 }
 
+func (a *nativeApp) moveTab(from, to int) bool {
+	if from < 0 || from >= len(a.tabs) || to < 0 || to >= len(a.tabs) || from == to {
+		return false
+	}
+	tab := a.tabs[from]
+	if from < to {
+		copy(a.tabs[from:to], a.tabs[from+1:to+1])
+	} else {
+		copy(a.tabs[to+1:from+1], a.tabs[to:from])
+	}
+	a.tabs[to] = tab
+	switch {
+	case a.current == from:
+		a.current = to
+	case from < a.current && a.current <= to:
+		a.current--
+	case to <= a.current && a.current < from:
+		a.current++
+	}
+	a.notify()
+	return true
+}
+
 func (a *nativeApp) selectTabShortcut(slot int) {
 	if len(a.tabs) == 0 {
 		return
@@ -969,6 +1270,118 @@ func (a *nativeApp) selectTab(index int) {
 	a.refreshTitle()
 	a.persistSession()
 	a.notify()
+}
+
+func isDroppableImagePath(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+		return true
+	}
+	return false
+}
+
+// handleFileDrop 区分拖入的文件类型：图片直接导入当前文档，其余按文档打开。
+func (a *nativeApp) handleFileDrop(paths []string) {
+	var docs, images []string
+	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		if isDroppableImagePath(p) {
+			images = append(images, p)
+		} else {
+			docs = append(docs, p)
+		}
+	}
+	if len(docs) > 0 {
+		a.enqueueOpen(docs)
+	}
+	if len(images) > 0 {
+		a.importDroppedImages(images)
+	}
+}
+
+func (a *nativeApp) importDroppedImages(paths []string) {
+	a.update(func() {
+		if a.reading {
+			a.notice = "阅读模式下不能插入图片"
+			a.notify()
+			return
+		}
+		tab := a.active()
+		if tab == nil || tab.editor == nil || a.assets == nil {
+			return
+		}
+		id := tab.id
+		store := a.assets
+		usingS3 := a.settings.ImageHost.Enabled
+		var done atomic.Bool
+		if usingS3 {
+			// 上传超过 600ms 才提示“正在上传”，避免快速上传时与完成提示叠成两条 Toast。
+			time.AfterFunc(600*time.Millisecond, func() {
+				if done.Load() {
+					return
+				}
+				a.update(func() {
+					if !done.Load() {
+						a.notice = "正在上传图片…"
+						a.notify()
+					}
+				})
+			})
+		}
+		go func() {
+			var inserted []string
+			var lastErr error
+			var lastWarn string
+			for _, src := range paths {
+				res, err := store.ImportImagePath(id, src)
+				if err != nil {
+					lastErr = err
+					continue
+				}
+				if res == nil {
+					continue
+				}
+				if res.Warning != "" {
+					lastWarn = res.Warning
+				}
+				target := res.Path
+				if target == "" {
+					target = res.DataURI
+				}
+				if target != "" {
+					inserted = append(inserted, target)
+				}
+			}
+			done.Store(true)
+			a.update(func() {
+				if len(inserted) == 0 {
+					if lastErr != nil {
+						a.notice = lastErr.Error()
+					} else if usingS3 {
+						a.notice = ""
+					}
+					a.notify()
+					return
+				}
+				cur := a.tabByID(id)
+				if cur == nil || cur.editor == nil || a.reading {
+					return
+				}
+				for _, target := range inserted {
+					cur.editor.InsertImage("", target)
+				}
+				a.syncEditor(cur)
+				if lastWarn != "" {
+					a.notice = lastWarn
+				} else if usingS3 {
+					a.notice = "图片已上传并插入"
+				}
+				a.notify()
+			})
+		}()
+	})
 }
 
 func (a *nativeApp) enqueueOpen(paths []string) {
@@ -1085,6 +1498,32 @@ func (a *nativeApp) command(name string) {
 	case "quick-open":
 		a.toggleQuickOpen()
 		return
+	case "workspace-search":
+		a.toggleWorkspaceSearch()
+	case "ai-assistant":
+		if !a.settings.AI.Enabled {
+			a.notice = "请先在设置 → 集成 → AI 助手中启用"
+			a.notify()
+			return
+		}
+		if tab := a.active(); tab != nil && tab.editor != nil {
+			a.openAIRewrite(tab.editor)
+		}
+	case "ai-summary":
+		if !a.settings.AI.Enabled {
+			a.notice = "请先在设置 → 集成 → AI 助手中启用"
+			a.notify()
+			return
+		}
+		a.openAIDocAction("summary")
+	case "ai-titles":
+		if !a.settings.AI.Enabled {
+			a.notice = "请先在设置 → 集成 → AI 助手中启用"
+			a.notify()
+			return
+		}
+		a.openAIDocAction("titles")
+		return
 	case "reopen-tab":
 		a.reopenClosedTab()
 		return
@@ -1121,6 +1560,8 @@ func (a *nativeApp) command(name string) {
 		a.applySettings()
 	case "source":
 		a.toggleSource()
+	case "copy-rich-html":
+		a.copyRichHTML()
 	case "export-html":
 		a.exportHTML()
 	case "export-markdown":
@@ -1270,11 +1711,21 @@ func (a *nativeApp) insertImage() {
 			if a.reading {
 				return
 			}
-			alt := strings.TrimSuffix(filepath.Base(imported.Path), filepath.Ext(imported.Path))
-			if alt == "" {
+			target := imported.Path
+			if target == "" {
+				target = imported.DataURI
+			}
+			if target == "" {
+				return
+			}
+			alt := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+			if alt == "" || strings.HasPrefix(target, "data:") {
 				alt = "图片"
 			}
-			editor.InsertImage(alt, imported.Path)
+			editor.InsertImage(alt, target)
+			if imported.Warning != "" {
+				a.notice = imported.Warning
+			}
 		})
 	}()
 }

@@ -967,3 +967,120 @@ func TestInlineMathRendersUntilCaretEntersIt(t *testing.T) {
 	}
 	tt.Image()
 }
+
+func TestSelectionAutoWrap(t *testing.T) {
+	// 1. 所见即所得模式：括号包裹并保留原选区。
+	ed, tt := newTest(t, "hello")
+	ed.SetSelection(0, 5)
+	tt.Frame()
+	tt.Type("(")
+	if ed.Text() != "(hello)" {
+		t.Fatalf("括号包裹后文本 = %q", ed.Text())
+	}
+	start, end := ed.Selection()
+	if start != 1 || end != 6 {
+		t.Fatalf("包裹后应保留内部选区 (1,6)，实际 = (%d,%d)", start, end)
+	}
+
+	// 2. 所见即所得模式：反引号切换行内代码。
+	ed2, tt2 := newTest(t, "code")
+	ed2.SetSelection(0, 4)
+	tt2.Frame()
+	tt2.Type("`")
+	if !strings.Contains(ed2.Markdown(), "`code`") {
+		t.Fatalf("反引号包裹后 Markdown = %q", ed2.Markdown())
+	}
+
+	// 3. 源码模式：Markdown 标记包裹。
+	src := NewPlainText("hello")
+	src.FontSize(16)
+	ttSrc := ui.NewTester(src.View, 640, 480)
+	ttSrc.ClickAt(ui.Point{X: 40, Y: 30})
+	src.SetSelection(0, 5)
+	ttSrc.Frame()
+	ttSrc.Type("*")
+	if src.Markdown() != "*hello*" {
+		t.Fatalf("源码模式星号包裹 = %q", src.Markdown())
+	}
+	s1, s2 := src.Selection()
+	if s1 != 1 || s2 != 6 {
+		t.Fatalf("源码模式包裹后选区应为 (1,6)，实际 = (%d,%d)", s1, s2)
+	}
+}
+
+func TestSlashAnchorAndConsume(t *testing.T) {
+	ed, tt := newTest(t, "")
+	tt.Type("/h1")
+	tt.Frame()
+	query, _, _, _, _, _, ok := ed.SlashAnchor()
+	if !ok || query != "h1" {
+		t.Fatalf("空行输入 /h1 应触发斜杠菜单，实际 ok=%v query=%q", ok, query)
+	}
+	if !ed.ConsumeSlash("# ") {
+		t.Fatal("ConsumeSlash 应成功消费 /h1")
+	}
+	tt.Frame()
+	if _, _, _, _, _, _, still := ed.SlashAnchor(); still {
+		t.Fatal("消费后不应再显示斜杠菜单")
+	}
+	if !strings.HasPrefix(strings.TrimSpace(ed.Markdown()), "#") {
+		t.Fatalf("插入一级标题后 Markdown = %q", ed.Markdown())
+	}
+
+	// 非空行内的 / 不应触发斜杠菜单。
+	ed2, tt2 := newTest(t, "hello ")
+	ed2.SetSelection(6, 6)
+	tt2.Frame()
+	tt2.Type("/h1")
+	tt2.Frame()
+	if _, _, _, _, _, _, ok := ed2.SlashAnchor(); ok {
+		t.Fatal("非空行内输入 /h1 不应触发斜杠菜单")
+	}
+}
+
+func TestCodeBlockActionHover(t *testing.T) {
+	ed, tt := newTest(t, "```go\nfmt.Println(1)\n```\n")
+	tt.Image()
+	if _, _, _, _, ok := ed.CodeBlockAction(); ok {
+		t.Fatal("未悬浮时不应显示代码块操作")
+	}
+	if len(ed.lay.blocks) == 0 {
+		t.Fatal("代码块未排版")
+	}
+	box := ed.blockBox(0)
+	// 通过真实指针移动事件悬停到代码块内部。
+	tt.MoveTo(ui.Point{X: box.x + 20, Y: box.y + 12})
+	_, _, lang, code, ok := ed.CodeBlockAction()
+	if !ok || lang != "go" || strings.TrimSpace(code) != "fmt.Println(1)" {
+		t.Fatalf("悬浮代码块操作返回值异常: ok=%v lang=%q code=%q hover=%d width=%v viewH=%v box=%+v", ok, lang, code, ed.hoverCodeIdx, ed.width, ed.viewH, box)
+	}
+}
+
+func TestAISelectionAndContextHelpers(t *testing.T) {
+	ed, tt := newTest(t, "第一段 **加粗** 正文")
+	ed.SetSelection(0, ed.doc.Len())
+	tt.Frame()
+	selMD := ed.SelectedMarkdown()
+	if !strings.Contains(selMD, "加粗") {
+		t.Fatalf("SelectedMarkdown 内容异常: %q", selMD)
+	}
+	if !ed.ReplaceSelectionMarkdown("润色后的正文") {
+		t.Fatal("ReplaceSelectionMarkdown 应返回 true")
+	}
+	if strings.TrimSpace(ed.Text()) != "润色后的正文" {
+		t.Fatalf("替换后正文 = %q", ed.Text())
+	}
+	ed.Undo()
+	if !strings.Contains(ed.Markdown(), "**加粗**") {
+		t.Fatalf("撤销后应恢复原文: %q", ed.Markdown())
+	}
+	if !ed.InsertAfterSelectionMarkdown("追加的一段") {
+		t.Fatal("InsertAfterSelectionMarkdown 应返回 true")
+	}
+	if !strings.Contains(ed.Text(), "追加的一段") {
+		t.Fatalf("追加后正文 = %q", ed.Text())
+	}
+	if ctx := ed.ContextBeforeCaret(100); !strings.Contains(ctx, "第一段") {
+		t.Fatalf("ContextBeforeCaret = %q", ctx)
+	}
+}
