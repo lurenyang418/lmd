@@ -5,6 +5,7 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -132,13 +133,13 @@ func TestS3SecretPersistenceIsolation(t *testing.T) {
 		t.Fatal("native-settings.json 不应包含 SecretAccessKey")
 	}
 
-	// 独立密钥文件存在且权限为 0600。
+	// 独立密钥文件存在；类 Unix 平台上权限应为 0600（Windows 无 POSIX 权限位）。
 	secretPath := filepath.Join(dir, nativeS3SecretName)
 	info, err := os.Stat(secretPath)
 	if err != nil {
 		t.Fatalf("Stat secret file: %v", err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("密钥文件权限应为 0600，实际 %o", info.Mode().Perm())
 	}
 
@@ -184,7 +185,7 @@ func TestAIKeyPersistenceIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat ai key file: %v", err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("AI 密钥文件权限应为 0600，实际 %o", info.Mode().Perm())
 	}
 	reloaded := loadNativeSettings()
