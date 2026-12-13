@@ -1084,3 +1084,44 @@ func TestAISelectionAndContextHelpers(t *testing.T) {
 		t.Fatalf("ContextBeforeCaret = %q", ctx)
 	}
 }
+
+func TestTableAnchorAndActions(t *testing.T) {
+	ed, tt := newTest(t, "| A | B |\n| --- | --- |\n| 1 | 2 |\n")
+	tt.Image()
+	// 光标放到数据行第一个单元格。
+	ed.SetSelection(4, 4)
+	tt.Frame()
+	if _, _, _, ok := ed.TableAnchor(); !ok {
+		t.Fatal("光标在表格内时 TableAnchor 应返回 ok=true")
+	}
+	if !ed.TableAction("row-below") {
+		t.Fatal("TableAction(row-below) 应成功插入新行")
+	}
+	if !ed.TableAction("col-right") {
+		t.Fatal("TableAction(col-right) 应成功插入新列")
+	}
+	if !ed.TableAction("align-center") {
+		t.Fatal("TableAction(align-center) 应成功设置居中对齐")
+	}
+	if !strings.Contains(ed.Markdown(), ":---:") {
+		t.Fatalf("居中对齐后 Markdown = %q", ed.Markdown())
+	}
+}
+
+func TestScrollYRestore(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 60; i++ {
+		sb.WriteString("这是一段用来测试滚动位置恢复的长文档段落。\n\n")
+	}
+	ed := New(sb.String())
+	ed.FontSize(16)
+	ed.SetScrollY(240)
+	if ed.ScrollY() != 240 {
+		t.Fatalf("排版前应保留待恢复滚动位置 240，实际 %v", ed.ScrollY())
+	}
+	tt := ui.NewTester(ed.View, 640, 320)
+	tt.Image()
+	if ed.ScrollY() < 200 {
+		t.Fatalf("首帧排版后应恢复滚动位置，实际 %v", ed.ScrollY())
+	}
+}

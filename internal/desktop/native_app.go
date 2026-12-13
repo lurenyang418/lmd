@@ -383,6 +383,8 @@ type nativeApp struct {
 
 	tree       []workspace.Node
 	folderName string
+	folderPath string
+	projects   []workspace.Folder
 	openDirs   map[string]bool
 
 	// 每次开始一次保存都递增，返回时序号不符说明用户已继续输入，不能用旧正文覆盖。
@@ -391,8 +393,9 @@ type nativeApp struct {
 	// 外部内容冲突后暂停该标签的自动保存，直到重新加载或另存为。
 	conflicts map[string]bool
 	// 编辑器未提供改动时间时，由桌面侧记下正文变化的时刻，供 2 秒自动保存使用。
-	editedAt map[string]time.Time
-	seenText map[string]string
+	editedAt    map[string]time.Time
+	seenText    map[string]string
+	scrollCache map[string]float32 // 按文档路径缓存的上次纵向滚动位置
 
 	closed      atomic.Bool
 	booted      atomic.Bool
@@ -508,7 +511,7 @@ func newNativeApp(files *Files, workspace *Workspace, assetStore *Assets, update
 		sidebar: 248, settings: defaultNativeSettings(),
 		tabScroll: ui.NewScrollState(), updateNotesScroll: ui.NewScrollState(),
 		openDirs: map[string]bool{}, saveGen: map[string]uint64{}, saving: map[string]bool{}, conflicts: map[string]bool{},
-		editedAt: map[string]time.Time{}, seenText: map[string]string{},
+		editedAt: map[string]time.Time{}, seenText: map[string]string{}, scrollCache: map[string]float32{},
 	}
 	if assetStore != nil {
 		assetStore.SetS3Config(app.settings.ImageHost)
@@ -770,6 +773,13 @@ func (a *nativeApp) adopt(doc documents.Document, markdown string) {
 		editor.SetReadPicture(imageReader(assets, id))
 		a.attachPasteImage(editor, id)
 	}
+	if doc.Path != "" {
+		if y := a.scrollCache[filepath.Clean(doc.Path)]; y > 0 {
+			if scroller, ok := editor.(interface{ SetScrollY(float32) }); ok {
+				scroller.SetScrollY(y)
+			}
+		}
+	}
 	a.syncEditor(a.active())
 	a.seenText[doc.ID] = markdown
 	a.tabs = append(a.tabs, &nativeTab{id: doc.ID, editor: editor})
@@ -991,6 +1001,11 @@ func (a *nativeApp) boot() {
 					a.adopt(doc, doc.Content)
 				}
 			}
+			for p, y := range session.Scroll {
+				if y > 0 {
+					a.scrollCache[p] = y
+				}
+			}
 			a.restoreSession(sessionFiles, session.Active)
 			a.restoreDrafts(drafts)
 			a.sessionReady = true
@@ -1141,7 +1156,33 @@ func (a *nativeApp) changeSettings(change func(s *nativeSettings)) {
 	a.persistSettings()
 }
 
+func (a *nativeApp) recordScrollPos(tab *nativeTab) {
+	if tab == nil || tab.editor == nil {
+		return
+	}
+	doc, ok := a.document(tab.id)
+	if !ok || doc.Path == "" {
+		return
+	}
+	scroller, ok := tab.editor.(interface{ ScrollY() float32 })
+	if !ok {
+		return
+	}
+	if a.scrollCache == nil {
+		a.scrollCache = map[string]float32{}
+	}
+	clean := filepath.Clean(doc.Path)
+	if y := scroller.ScrollY(); y > 0 {
+		a.scrollCache[clean] = y
+	} else {
+		delete(a.scrollCache, clean)
+	}
+}
+
 func (a *nativeApp) dropTab(id string) {
+	if tab := a.tabByID(id); tab != nil {
+		a.recordScrollPos(tab)
+	}
 	if doc, ok := a.document(id); ok && doc.Path != "" {
 		a.recordClosedTab(doc.Path)
 	}
@@ -1262,6 +1303,7 @@ func (a *nativeApp) selectTab(index int) {
 	if index < 0 || index >= len(a.tabs) || index == a.current {
 		return
 	}
+	a.recordScrollPos(a.active())
 	a.syncEditor(a.active())
 	a.current = index
 	if tab := a.active(); tab != nil {
@@ -1430,10 +1472,16 @@ func (a *nativeApp) reloadNavigation() {
 	gen := a.treeGen.Add(1)
 	go func() {
 		var nodes []workspace.Node
+		var projects []workspace.Folder
 		folder := ""
+		folderPath := ""
 		if a.workspace != nil {
-			if state, err := a.workspace.Current(); err == nil && state.Workspace != nil {
-				folder = state.Workspace.Name
+			if state, err := a.workspace.Current(); err == nil {
+				projects = state.Projects
+				if state.Workspace != nil {
+					folder = state.Workspace.Name
+					folderPath = state.Workspace.Path
+				}
 			}
 			if tree, err := a.workspace.Tree(); err == nil {
 				nodes = tree
@@ -1445,6 +1493,41 @@ func (a *nativeApp) reloadNavigation() {
 			}
 			a.tree = nodes
 			a.folderName = folder
+			a.folderPath = folderPath
+			a.projects = projects
+		})
+	}()
+}
+
+func (a *nativeApp) switchProject(path string) {
+	if a.workspace == nil || strings.TrimSpace(path) == "" {
+		return
+	}
+	go func() {
+		_, err := a.workspace.SwitchProject(path)
+		a.update(func() {
+			if err != nil {
+				a.notice = "无法切换项目：" + err.Error()
+				return
+			}
+			a.openDirs = map[string]bool{}
+			a.reloadNavigation()
+		})
+	}()
+}
+
+func (a *nativeApp) removeProject(path string) {
+	if a.workspace == nil || strings.TrimSpace(path) == "" {
+		return
+	}
+	go func() {
+		err := a.workspace.RemoveProject(path)
+		a.update(func() {
+			if err != nil {
+				a.notice = err.Error()
+				return
+			}
+			a.reloadNavigation()
 		})
 	}()
 }

@@ -20,6 +20,7 @@ const (
 	MaxScanEntries   = 10000
 	MaxScanDepth     = 64
 	MaxRecent        = 30
+	MaxProjects      = 12
 )
 
 var (
@@ -56,6 +57,7 @@ type RecentDocument struct {
 }
 type State struct {
 	Workspace *Folder          `json:"workspace"`
+	Projects  []Folder         `json:"projects,omitempty"`
 	Recent    []RecentDocument `json:"recent"`
 }
 
@@ -104,6 +106,9 @@ func NewAt(dataDir string) (*Store, error) {
 	if s.state.Workspace != nil && (!filepath.IsAbs(s.state.Workspace.Path) || filepath.Clean(s.state.Workspace.Path) != s.state.Workspace.Path) {
 		return nil, errors.New("工作区配置路径无效")
 	}
+	if s.state.Workspace != nil && len(s.state.Projects) == 0 {
+		s.state.Projects = []Folder{*s.state.Workspace}
+	}
 	return s, nil
 }
 
@@ -114,6 +119,7 @@ func (s *Store) Current() State {
 }
 func cloneState(state State) State {
 	out := state
+	out.Projects = append([]Folder{}, state.Projects...)
 	out.Recent = append([]RecentDocument{}, state.Recent...)
 	if state.Workspace != nil {
 		folder := *state.Workspace
@@ -154,12 +160,44 @@ func (s *Store) SelectFolder(path string) (*Folder, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := cloneState(s.state)
-	next.Workspace = &Folder{Name: filepath.Base(path), Path: path}
+	cur := Folder{Name: filepath.Base(path), Path: path}
+	next.Workspace = &cur
+	next.Projects = prependProject(next.Projects, cur)
 	if err := s.commit(next); err != nil {
 		return nil, err
 	}
 	folder := *next.Workspace
 	return &folder, nil
+}
+
+func prependProject(list []Folder, item Folder) []Folder {
+	out := make([]Folder, 0, min(len(list)+1, MaxProjects))
+	out = append(out, item)
+	for _, old := range list {
+		if old.Path == "" || old.Path == item.Path {
+			continue
+		}
+		out = append(out, old)
+		if len(out) >= MaxProjects {
+			break
+		}
+	}
+	return out
+}
+
+// RemoveProject 从常用项目列表中移除指定路径。
+func (s *Store) RemoveProject(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := cloneState(s.state)
+	kept := make([]Folder, 0, len(next.Projects))
+	for _, item := range next.Projects {
+		if item.Path != path {
+			kept = append(kept, item)
+		}
+	}
+	next.Projects = kept
+	return s.commit(next)
 }
 
 func markdown(path string) bool {

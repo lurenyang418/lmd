@@ -205,6 +205,78 @@ func (e *Editor) contextMenu(c *ui.Context, m *ui.Menu) {
 	})
 }
 
+// TableAnchor 在光标停留在表格单元格且无选区时返回表格左上角在视口内的位置，供桌面层浮出轻量表格工具条。
+func (e *Editor) TableAnchor() (x, y, viewW float32, ok bool) {
+	if e.readOnly || e.sourceMode || e.anchor != e.focus || e.compose != "" || e.dragging || e.width <= 0 {
+		return 0, 0, 0, false
+	}
+	block, _, _, inTable := e.doc.TableCell(e.focus)
+	if !inTable {
+		return 0, 0, 0, false
+	}
+	sx, sy := e.scrollPos()
+	for _, b := range e.lay.blocks {
+		if b.kind == richtext.TableBlock && b.index == block {
+			tx := b.x - sx
+			ty := b.y - sy
+			if e.viewH > 0 && (ty+b.h < 20 || ty > e.viewH-10) {
+				return 0, 0, 0, false
+			}
+			return tx, ty, e.width, true
+		}
+	}
+	return 0, 0, 0, false
+}
+
+// TableAction 对光标所在表格执行轻量结构操作，完整保留撤销栈。
+func (e *Editor) TableAction(action string) bool {
+	if e.readOnly || e.sourceMode {
+		return false
+	}
+	block, row, col, ok := e.doc.TableCell(e.focus)
+	if !ok {
+		return false
+	}
+	sel := e.selection()
+	var next richtext.Selection
+	var changed bool
+	switch action {
+	case "row-below":
+		next, changed = e.doc.TableInsertRow(block, row+1, sel)
+	case "row-delete":
+		table := e.doc.Blocks()[block].Table
+		if table != nil && table.Header && row == 0 {
+			return false
+		}
+		next, changed = e.doc.TableDeleteRow(block, row, sel)
+	case "col-right":
+		next, changed = e.doc.TableInsertColumn(block, col+1, sel)
+	case "col-delete":
+		table := e.doc.Blocks()[block].Table
+		if table == nil || len(table.Aligns) <= 1 {
+			return false
+		}
+		next, changed = e.doc.TableDeleteColumn(block, col, sel)
+	case "align-left":
+		next, changed = e.doc.TableSetAlign(block, col, richtext.AlignLeft, sel)
+	case "align-center":
+		next, changed = e.doc.TableSetAlign(block, col, richtext.AlignCenter, sel)
+	case "align-right":
+		next, changed = e.doc.TableSetAlign(block, col, richtext.AlignRight, sel)
+	default:
+		return false
+	}
+	if !changed {
+		return false
+	}
+	e.cancelCompose()
+	e.anchor, e.focus = next.Start, next.End
+	e.hasGoalX = false
+	e.dirty, e.reveal, e.wantFocus = true, true, true
+	e.touch()
+	return true
+}
+
 // SetEditRaw 设置双击原文占位块（公式、图表、HTML 等）时的回调，由宿主弹出源码编辑框。
 func (e *Editor) SetEditRaw(fn func(index int, source string)) { e.editRaw = fn }
 

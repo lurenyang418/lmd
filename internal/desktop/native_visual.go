@@ -863,10 +863,35 @@ func (a *nativeApp) viewDocuments() {
 					ink = style.Palette.TextMuted
 				}
 				ui.Text(name).Style(style.FontSize(scaledNum(13)), style.FontWeight(600), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				if len(a.projects) > 0 {
+					ui.Icon(nativeIcons["chevron-down"]).Style(style.Width(scaledPx(12)), style.Height(scaledPx(12)), style.NoShrink(true), style.TextColor(style.Palette.TextMuted))
+				}
 			})
-			b.OnClick(func() {
-				a.command("folder")
-			})
+			if len(a.projects) > 0 {
+				projects := append([]workspace.Folder(nil), a.projects...)
+				curPath := a.folderPath
+				b.Menu(func(m *ui.Menu) {
+					for _, proj := range projects {
+						p := proj
+						label := p.Name
+						if p.Path == curPath {
+							label = "✓ " + label
+						}
+						m.Item(label).OnClick(func() {
+							a.switchProject(p.Path)
+						})
+					}
+					m.Separator()
+					m.Item("打开其他文件夹…").OnClick(func() { a.command("folder") })
+					if curPath != "" {
+						m.Item("从列表移除当前项目").OnClick(func() { a.removeProject(curPath) })
+					}
+				})
+			} else {
+				b.OnClick(func() {
+					a.command("folder")
+				})
+			}
 			if a.folderName != "" {
 				nativeIconButton("search", "在工作区中搜索").Tooltip("工作区全文搜索").OnClick(func() {
 					a.command("workspace-search")
@@ -1011,6 +1036,7 @@ func (a *nativeApp) viewEditor() {
 			ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
 				key.ed.View()
 				a.viewFormatBar(key.ed)
+				a.viewTableBar(key.ed)
 				ui.Dynamic(func() {
 					_ = a.uiRev.Get()
 					if rev, ok := key.ed.(interface{ Revision() uint64 }); ok {
@@ -1022,6 +1048,106 @@ func (a *nativeApp) viewEditor() {
 			})
 		})
 		a.viewStatus()
+	})
+}
+
+// tableBarProvider 由真实编辑器实现，用于表格光标悬浮工具条。
+type tableBarProvider interface {
+	TableAnchor() (x, y, viewW float32, ok bool)
+	TableAction(action string) bool
+}
+
+var nativeTableBarItems = []struct{ id, label, tip string }{
+	{"row-below", "+行", "在下方插入行"},
+	{"row-delete", "−行", "删除当前行"},
+	{"col-right", "+列", "在右侧插入列"},
+	{"col-delete", "−列", "删除当前列"},
+	{"", "", ""},
+	{"align-left", "左", "当前列左对齐"},
+	{"align-center", "中", "当前列居中对齐"},
+	{"align-right", "右", "当前列右对齐"},
+}
+
+// viewTableBar 在光标进入表格且无选区时于表格上方浮出极简操作条，用 ui.Show 避免闪烁。
+func (a *nativeApp) viewTableBar(editor documentEditor) {
+	c := ui.Current()
+	provider, ok := editor.(tableBarProvider)
+	if !ok {
+		return
+	}
+	calcPos := func() (left, top float32, shown bool) {
+		_ = a.uiRev.Get()
+		if rev, ok := editor.(interface{ Revision() uint64 }); ok {
+			_ = rev.Revision()
+		}
+		if a.reading {
+			return 0, 0, false
+		}
+		x, y, viewW, ok := provider.TableAnchor()
+		if !ok {
+			return 0, 0, false
+		}
+		const barW = float32(256)
+		left = max(8, min(x, viewW-barW-8))
+		top = max(6, y-38)
+		return left, top, true
+	}
+	ui.Show(func() bool {
+		_, _, shown := calcPos()
+		return shown
+	}, func() {
+		bar := ui.Row().Style(
+			style.Position(style.Absolute),
+			style.Dynamic(func() style.Attr {
+				left, top, _ := calcPos()
+				bg, shadow := style.Palette.Background, style.Hex("#7052392e")
+				if c.Theme().Dark {
+					bg, shadow = style.Hex("#35322f"), style.Hex("#00000066")
+				}
+				return style.Of(
+					style.Left(left),
+					style.Top(top),
+					style.Background(bg),
+					style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: shadow}),
+				)
+			}),
+			style.Padding(4, 6),
+			style.Gap(2),
+			style.Align(style.Center),
+			style.Radius(8),
+			ui.Animate(uiFloatTransition),
+			style.Enter(style.Opacity(0), style.Y(4)),
+			style.Exit(style.Opacity(0), style.Y(3)),
+		).Label("表格工具条")
+		bar.Children(func() {
+			for _, item := range nativeTableBarItems {
+				if item.id == "" {
+					ui.Box().Style(style.Width(1), style.Height(14), style.Margin(0, 3), style.Background(style.Palette.Border))
+					continue
+				}
+				act := item
+				b := ui.ButtonBase().Style(
+					style.Height(24),
+					style.Padding(0, 6),
+					style.Radius(6),
+					style.TextColor(style.Palette.TextMuted),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(style.Palette.Surface), style.TextColor(style.Palette.Text)),
+				).Label(act.tip).Tooltip(act.tip)
+				b.Children(func() {
+					ui.Text(act.label).Style(style.FontSize(scaledNum(11)), style.FontWeight(500))
+				})
+				b.OnClick(func() {
+					if provider.TableAction(act.id) {
+						a.syncEditor(a.active())
+						a.notify()
+					}
+					if f, ok := editor.(interface{ Focus() }); ok {
+						f.Focus()
+					}
+				})
+			}
+		})
 	})
 }
 
@@ -1319,6 +1445,74 @@ func nativeWordCount(markdown string) int {
 	}
 	return count
 }
+type nativeDocStats struct {
+	words      int
+	chars      int
+	han        int
+	lines      int
+	paragraphs int
+	minutes    int
+}
+
+func computeNativeDocStats(markdown string) nativeDocStats {
+	words := nativeWordCount(markdown)
+	chars, han := 0, 0
+	for _, r := range markdown {
+		chars++
+		if unicode.Is(unicode.Han, r) {
+			han++
+		}
+	}
+	lines := 0
+	if markdown != "" {
+		lines = strings.Count(markdown, "\n") + 1
+	}
+	paragraphs := 0
+	inPara := false
+	for _, ln := range strings.Split(markdown, "\n") {
+		if strings.TrimSpace(ln) != "" {
+			if !inPara {
+				paragraphs++
+				inPara = true
+			}
+		} else {
+			inPara = false
+		}
+	}
+	return nativeDocStats{
+		words:      words,
+		chars:      chars,
+		han:        han,
+		lines:      lines,
+		paragraphs: paragraphs,
+		minutes:    max(1, (words+299)/300),
+	}
+}
+
+func buildMarkdownTOC(markdown string) string {
+	headings := nativeOutline(markdown)
+	if len(headings) == 0 {
+		return ""
+	}
+	minLevel := headings[0].level
+	for _, h := range headings[1:] {
+		if h.level < minLevel {
+			minLevel = h.level
+		}
+	}
+	var sb strings.Builder
+	for i, h := range headings {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		indent := strings.Repeat("  ", max(0, h.level-minLevel))
+		sb.WriteString(indent)
+		sb.WriteString("- ")
+		sb.WriteString(strings.TrimSpace(h.text))
+	}
+	return sb.String()
+}
+
 func (a *nativeApp) viewStatus() {
 	ui.Dynamic(func() {
 		_ = a.uiRev.Get()
@@ -1326,13 +1520,22 @@ func (a *nativeApp) viewStatus() {
 		a.watchActiveEditorRev()
 		tab := a.active()
 		count := 0
+		selWords := 0
+		curMD := ""
 		status := "就绪"
 		if tab != nil && tab.editor != nil {
 			// 字数随原文缓存，避免每次重新扫描整篇文档。
-			if markdown := tab.editor.Markdown(); markdown != a.statsMarkdown || a.statsWords < 0 {
+			markdown := tab.editor.Markdown()
+			curMD = markdown
+			if markdown != a.statsMarkdown || a.statsWords < 0 {
 				a.statsMarkdown, a.statsWords = markdown, nativeWordCount(markdown)
 			}
 			count = a.statsWords
+			if sel, ok := tab.editor.(interface{ SelectedMarkdown() string }); ok {
+				if picked := sel.SelectedMarkdown(); picked != "" {
+					selWords = nativeWordCount(picked)
+				}
+			}
 			doc, _ := a.document(tab.id)
 			status = "已保存"
 			if doc.Path == "" {
@@ -1349,9 +1552,36 @@ func (a *nativeApp) viewStatus() {
 			}
 		}
 		ui.Row().Style(style.Height(scaledPx(34)), style.Padding(0, 24), style.Gap(12), style.Align(style.Center), style.FontSize(scaledNum(11)), style.TextColor(style.Palette.TextMuted)).Label("状态栏").Children(func() {
-			ui.Row().Style(style.Gap(16)).Children(func() {
-				ui.Text(fmt.Sprintf("%d 字", count))
+			wordLabel := fmt.Sprintf("%d 字", count)
+			if selWords > 0 {
+				wordLabel = fmt.Sprintf("已选 %d / %d 字", selWords, count)
+			}
+			statsBtn := ui.ButtonBase().Style(
+				style.Padding(3, 6),
+				style.Radius(6),
+				style.Gap(12),
+				style.Align(style.Center),
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.Surface), style.TextColor(style.Palette.Text)),
+			).Label("文档字数统计").Tooltip("点击查看详细统计与目录")
+			statsBtn.Children(func() {
+				ui.Text(wordLabel)
 				ui.Text(fmt.Sprintf("%d 分钟阅读", max(1, (count+299)/300)))
+			})
+			mdSnap := curMD
+			statsBtn.Menu(func(m *ui.Menu) {
+				st := computeNativeDocStats(mdSnap)
+				m.Item(fmt.Sprintf("总字数：%d", st.words)).Disabled(true)
+				m.Item(fmt.Sprintf("字符数：%d（汉字 %d）", st.chars, st.han)).Disabled(true)
+				m.Item(fmt.Sprintf("段落数：%d · 行数：%d", st.paragraphs, st.lines)).Disabled(true)
+				m.Item(fmt.Sprintf("预计阅读：%d 分钟", st.minutes)).Disabled(true)
+				toc := buildMarkdownTOC(mdSnap)
+				m.Separator()
+				m.Item("复制 Markdown 目录").Disabled(toc == "").OnClick(func() {
+					mygo.Clipboard.WriteText(toc)
+					a.notice = "已复制文档目录"
+					a.notify()
+				})
 			})
 			ui.Spacer()
 			ui.Row().Style(style.Gap(16), style.Align(style.Center)).Children(func() {

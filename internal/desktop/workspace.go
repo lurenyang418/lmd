@@ -53,6 +53,20 @@ func (w *Workspace) OpenFolder(ctx context.Context) (*workspace.Folder, error) {
 	}
 	return s.SelectFolder(paths[0])
 }
+func (w *Workspace) SwitchProject(path string) (*workspace.Folder, error) {
+	s, err := w.backend()
+	if err != nil {
+		return nil, err
+	}
+	return s.SelectFolder(path)
+}
+func (w *Workspace) RemoveProject(path string) error {
+	s, err := w.backend()
+	if err != nil {
+		return err
+	}
+	return s.RemoveProject(path)
+}
 func (w *Workspace) Tree() ([]workspace.Node, error) {
 	s, err := w.backend()
 	if err != nil {

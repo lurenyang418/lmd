@@ -84,3 +84,42 @@ func TestStoreSearch(t *testing.T) {
 		t.Fatalf("limit=2 应返回 2 条，实际 %d 条", len(limited))
 	}
 }
+
+func TestStoreProjectsHistory(t *testing.T) {
+	dataDir := t.TempDir()
+	p1 := t.TempDir()
+	p2 := t.TempDir()
+
+	store, err := NewAt(dataDir)
+	if err != nil {
+		t.Fatalf("NewAt: %v", err)
+	}
+	f1, err := store.SelectFolder(p1)
+	if err != nil {
+		t.Fatalf("SelectFolder p1: %v", err)
+	}
+	f2, err := store.SelectFolder(p2)
+	if err != nil {
+		t.Fatalf("SelectFolder p2: %v", err)
+	}
+	cur := store.Current()
+	if len(cur.Projects) != 2 || cur.Projects[0].Path != f2.Path || cur.Projects[1].Path != f1.Path {
+		t.Fatalf("项目列表应按最近使用倒序: %+v", cur.Projects)
+	}
+	// 再次切回 p1 时应置顶且去重。
+	if _, err := store.SelectFolder(p1); err != nil {
+		t.Fatalf("SelectFolder p1 again: %v", err)
+	}
+	cur = store.Current()
+	if len(cur.Projects) != 2 || cur.Projects[0].Path != f1.Path {
+		t.Fatalf("重复选择应置顶去重: %+v", cur.Projects)
+	}
+	// 移除 p2 后仅剩 p1。
+	if err := store.RemoveProject(f2.Path); err != nil {
+		t.Fatalf("RemoveProject: %v", err)
+	}
+	cur = store.Current()
+	if len(cur.Projects) != 1 || cur.Projects[0].Path != f1.Path {
+		t.Fatalf("移除后项目列表异常: %+v", cur.Projects)
+	}
+}

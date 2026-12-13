@@ -94,8 +94,10 @@ type Editor struct {
 	bounds         ui.Rect      // 最近一帧 Scroll 元素在父容器中的矩形
 	collapsed      map[int]bool // details 容器的视图折叠，不写入文档
 	collapseRev    uint64       // 折叠状态版本号，供排版缓存失效
-	hoverCodeIdx   int          // 当前指针悬停的代码块文档块下标，-1 表示无
-	pasteImage     func([]byte) (string, bool)
+	hoverCodeIdx     int          // 当前指针悬停的代码块文档块下标，-1 表示无
+	pendingScrollY   float32      // 首帧排版完成后待恢复的纵向滚动偏移
+	hasPendingScroll bool
+	pasteImage       func([]byte) (string, bool)
 }
 
 // New 用 Markdown 创建一个编辑器。
@@ -672,7 +674,49 @@ func (e *Editor) syncLayout(c *ui.Context, theme *ui.Theme, width, height float3
 	}
 }
 
+// ScrollY 返回当前编辑器的纵向滚动位置。
+func (e *Editor) ScrollY() float32 {
+	if e.hasPendingScroll {
+		return e.pendingScrollY
+	}
+	if e.scroll == nil {
+		return 0
+	}
+	return e.scroll.Y()
+}
+
+// SetScrollY 恢复纵向滚动位置；首帧尚未完成排版时记为待恢复，排版后自动定位。
+func (e *Editor) SetScrollY(y float32) {
+	if y < 0 {
+		y = 0
+	}
+	if e.lay.height > 0 && e.viewH > 0 && e.scroll != nil {
+		target := min(y, max(0, e.lay.height-e.viewH))
+		e.scroll.ScrollTo(e.scroll.X(), target)
+		e.scrollY = target
+		e.hasPendingScroll = false
+		e.reveal = false
+		e.touch()
+		return
+	}
+	if y > 0 {
+		e.pendingScrollY = y
+		e.hasPendingScroll = true
+	} else {
+		e.pendingScrollY = 0
+		e.hasPendingScroll = false
+	}
+}
+
 func (e *Editor) applyPostLayout(resized bool) {
+	if e.hasPendingScroll && e.lay.height > 0 && e.viewH > 0 && e.scroll != nil {
+		target := min(e.pendingScrollY, max(0, e.lay.height-e.viewH))
+		e.scroll.ScrollTo(e.scroll.X(), target)
+		e.scrollY = target
+		e.hasPendingScroll = false
+		e.reveal = false
+		return
+	}
 	if e.reveal {
 		_, ny := e.keepCaretVisible()
 		e.reveal = false

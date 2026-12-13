@@ -36,10 +36,11 @@ type nativeDraft struct {
 	Content string `json:"content"`
 }
 
-// nativeSession 记录正常退出或更新重启前打开的文档标签与活动标签路径。
+// nativeSession 记录正常退出或更新重启前打开的文档标签、活动标签路径及滚动位置。
 type nativeSession struct {
-	Paths  []string `json:"paths"`
-	Active string   `json:"active,omitempty"`
+	Paths  []string           `json:"paths"`
+	Active string             `json:"active,omitempty"`
+	Scroll map[string]float32 `json:"scroll,omitempty"`
 }
 
 // sessionFile 保存后台预读取的会话文档内容，避免主线程阻塞磁盘 IO。
@@ -535,6 +536,17 @@ func normalizeNativeSession(session nativeSession) (nativeSession, bool) {
 			valid = false
 		}
 	}
+	if len(session.Scroll) > 0 {
+		out.Scroll = make(map[string]float32, min(len(session.Scroll), maxSessionTabs))
+		for rawPath, y := range session.Scroll {
+			if y <= 0 || len(out.Scroll) >= maxSessionTabs {
+				continue
+			}
+			if clean, ok := validSessionPath(rawPath); ok {
+				out.Scroll[clean] = y
+			}
+		}
+	}
 	return out, valid
 }
 
@@ -624,6 +636,7 @@ func (a *nativeApp) currentSession() nativeSession {
 	session := nativeSession{Paths: make([]string, 0, len(a.tabs))}
 	seen := map[string]bool{}
 	for i, tab := range a.tabs {
+		a.recordScrollPos(tab)
 		doc, ok := a.document(tab.id)
 		if !ok || doc.Path == "" {
 			continue
@@ -639,6 +652,17 @@ func (a *nativeApp) currentSession() nativeSession {
 		session.Paths = append(session.Paths, clean)
 		if i == a.current {
 			session.Active = clean
+		}
+	}
+	if len(a.scrollCache) > 0 {
+		session.Scroll = make(map[string]float32, min(len(a.scrollCache), maxSessionTabs))
+		for p, y := range a.scrollCache {
+			if y <= 0 || len(session.Scroll) >= maxSessionTabs {
+				continue
+			}
+			if clean, ok := validSessionPath(p); ok {
+				session.Scroll[clean] = y
+			}
 		}
 	}
 	return session
@@ -733,6 +757,7 @@ func (a *nativeApp) persistSessionSync() {
 
 func (a *nativeApp) clearSession() {
 	a.sessionBlocked = false
+	a.scrollCache = map[string]float32{}
 	dir, err := nativeDataDir()
 	if err != nil {
 		log.Printf("清理会话失败：%v", err)

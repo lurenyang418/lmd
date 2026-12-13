@@ -265,3 +265,33 @@ func TestRelativeMarkdownLinkBoundaryAndLightbox(t *testing.T) {
 		t.Fatal("关闭灯箱后应清理状态")
 	}
 }
+
+func TestDocStatsAndMarkdownTOC(t *testing.T) {
+	md := "# 总标题\n\n第一段包含 Hello World 和中文。\n\n## 第二节\n\n### 小节\n"
+	st := computeNativeDocStats(md)
+	if st.words <= 0 || st.han <= 0 || st.paragraphs != 4 || st.lines < 7 {
+		t.Fatalf("文档统计异常: %+v", st)
+	}
+	toc := buildMarkdownTOC(md)
+	want := "- 总标题\n  - 第二节\n    - 小节"
+	if toc != want {
+		t.Fatalf("目录生成异常:\ngot:\n%s\nwant:\n%s", toc, want)
+	}
+}
+
+func TestSessionScrollPersistence(t *testing.T) {
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "long.md")
+	s := nativeSession{
+		Paths:  []string{docPath},
+		Active: docPath,
+		Scroll: map[string]float32{docPath: 320, "relative.md": 100, filepath.Join(dir, "zero.md"): 0},
+	}
+	norm, ok := normalizeNativeSession(s)
+	if !ok {
+		t.Fatal("normalizeNativeSession 应返回 ok=true")
+	}
+	if len(norm.Scroll) != 1 || norm.Scroll[docPath] != 320 {
+		t.Fatalf("滚动位置归一化异常: %+v", norm.Scroll)
+	}
+}
