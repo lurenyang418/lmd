@@ -60,6 +60,7 @@ func (a *nativeApp) paletteCommands() []paletteCommand {
 		{id: "folder", label: "打开文件夹…", category: "文件操作", command: "folder", run: func() { a.command("folder") }},
 		{id: "reload", label: "从磁盘重新加载", category: "文件操作", command: "reload", run: func() { a.command("reload") }},
 		{id: "copy-rich-html", label: "复制为富文本（公众号 / 飞书）", category: "导出", command: "copy-rich-html", run: func() { a.command("copy-rich-html") }},
+		{id: "doc-check", label: "文档体检（检查断链与缺图）", category: "导出", command: "doc-check", run: func() { a.command("doc-check") }},
 		{id: "export-preview", label: "在浏览器中预览导出", category: "导出", command: "export-preview", run: func() { a.previewExport(a.settings.Export) }},
 		{id: "export-settings", label: "打开导出设置", category: "导出", command: "export-settings", run: func() { a.settingsOn, a.settingsSection = true, "export"; a.notify() }},
 		{id: "bullet", label: "无序列表", category: "Markdown 格式", command: "bullet", disabled: a.reading || inSource, run: func() { a.command("bullet") }},

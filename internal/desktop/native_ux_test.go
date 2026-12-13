@@ -296,3 +296,42 @@ func TestSessionScrollPersistence(t *testing.T) {
 		t.Fatalf("滚动位置归一化异常: %+v", norm.Scroll)
 	}
 }
+
+func TestDocumentCheckAndAnchorRepair(t *testing.T) {
+	dir := t.TempDir()
+	docA := filepath.Join(dir, "a.md")
+	docB := filepath.Join(dir, "b.md")
+	if err := os.WriteFile(docB, []byte("# B\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	md := strings.Join([]string{
+		"# 第一章 介绍",
+		"",
+		"有效文档链接：[B](./b.md)，失效文档链接：[C](./missing.md)。",
+		"有效锚点：[回到介绍](#第一章-介绍)，失效锚点：[坏锚点](#不存在)。",
+		"缺失图片：![图](./assets/nope.png)，远程图片不误报：![远](https://example.com/a.png)。",
+	}, "\n")
+	if err := os.WriteFile(docA, []byte(md), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	issues, anchors := checkDocumentIssues(md, docA, dir)
+	if len(anchors) != 1 || anchors[0].slug != "第一章-介绍" {
+		t.Fatalf("标题锚点解析异常: %+v", anchors)
+	}
+	if len(issues) != 3 {
+		t.Fatalf("预期检出 3 个问题（缺图/断链/失效锚点），实际 %d 个: %+v", len(issues), issues)
+	}
+	kinds := map[string]bool{}
+	for _, it := range issues {
+		kinds[it.kind] = true
+	}
+	if !kinds["image"] || !kinds["link"] || !kinds["anchor"] {
+		t.Fatalf("问题分类不完整: %+v", issues)
+	}
+
+	fixed, ok := fixAnchorInMarkdown(md, "#不存在", "#"+anchors[0].slug)
+	if !ok || !strings.Contains(fixed, "[坏锚点](#第一章-介绍)") {
+		t.Fatalf("修复锚点失败: ok=%v fixed=%q", ok, fixed)
+	}
+}

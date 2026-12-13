@@ -156,6 +156,9 @@ func (a *nativeApp) exportMenu(m *ui.Menu) {
 	m.Item("复制为富文本").OnClick(func() {
 		a.command("copy-rich-html")
 	})
+	m.Item("文档体检（断链与缺图）…").OnClick(func() {
+		a.command("doc-check")
+	})
 	m.Separator()
 	m.Item("导出 HTML…").OnClick(func() {
 		a.command("export-html")

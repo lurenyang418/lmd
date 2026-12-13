@@ -324,6 +324,7 @@ type nativeApp struct {
 	aiPromptSig          *ui.Signal[string]
 	aiResultSig          *ui.Signal[string]
 	lightboxOpenSig      *ui.Signal[bool]
+	checkOpenSig         *ui.Signal[bool]
 	updateOpenSig        *ui.Signal[bool]
 	fontLabelSig         *ui.Signal[string]
 	fontOptionsSig       *ui.Signal[[]string]
@@ -490,6 +491,11 @@ type nativeApp struct {
 	lightboxPic  *nativeeditor.Picture
 	lightboxAlt  string
 	lightboxZoom float32
+
+	// 文档体检弹窗状态。
+	checkOpen    bool
+	checkIssues  []docIssue
+	checkAnchors []headingAnchor
 	shortcutOpen        bool
 	shortcutAction      string
 	shortcutCandidate   string
@@ -574,6 +580,7 @@ func (a *nativeApp) ensureSignals() {
 	a.aiPromptSig = ui.NewSignal(a.aiPrompt)
 	a.aiResultSig = ui.NewSignal(a.aiResult)
 	a.lightboxOpenSig = ui.NewSignal(a.lightboxOpen)
+	a.checkOpenSig = ui.NewSignal(a.checkOpen)
 	a.updateOpenSig = ui.NewSignal(a.updateOpen)
 	a.fontLabelSig = ui.NewSignal(fontDisplayLabel(a.settings.Font))
 	a.fontOptionsSig = ui.NewSignalFunc(buildFontOptions(a.settings.Font, a.systemFonts), slices.Equal)
@@ -656,6 +663,7 @@ func (a *nativeApp) syncSignals() {
 	setIfChanged(a.aiPromptSig, a.aiPrompt)
 	setIfChanged(a.aiResultSig, a.aiResult)
 	setIfChanged(a.lightboxOpenSig, a.lightboxOpen)
+	setIfChanged(a.checkOpenSig, a.checkOpen)
 	setIfChanged(a.updateOpenSig, a.updateOpen)
 	setIfChanged(a.fontLabelSig, fontDisplayLabel(a.settings.Font))
 	if a.fontOptionsSig != nil {
@@ -1645,6 +1653,8 @@ func (a *nativeApp) command(name string) {
 		a.toggleSource()
 	case "copy-rich-html":
 		a.copyRichHTML()
+	case "doc-check":
+		a.openDocCheck()
 	case "export-html":
 		a.exportHTML()
 	case "export-markdown":

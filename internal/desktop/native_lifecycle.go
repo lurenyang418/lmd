@@ -176,6 +176,7 @@ func (a *nativeApp) View() {
 	watchDialogOpen(a.wsSearchOpenSig, &a.wsSearchOpen, nil)
 	watchDialogOpen(a.aiOpenSig, &a.aiOpen, func() { a.stopAIRequest() })
 	watchDialogOpen(a.lightboxOpenSig, &a.lightboxOpen, func() { a.closeLightbox() })
+	watchDialogOpen(a.checkOpenSig, &a.checkOpen, nil)
 	watchDialogOpen(a.updateOpenSig, &a.updateOpen, func() { a.dismissUpdate() })
 
 	a.registerShortcuts()
@@ -217,6 +218,7 @@ func (a *nativeApp) View() {
 	a.viewWorkspaceSearch()
 	a.viewAIDialog()
 	a.viewLightbox()
+	a.viewCheckDialog()
 	a.viewUpdateDialog()
 }
 
@@ -391,7 +393,7 @@ func (a *nativeApp) registerShortcuts() {
 			action := item
 			ui.Shortcut(p.mods, p.key, func() {
 				// 任意模态对话框打开时屏蔽主窗口快捷键，避免输入期间误触发文档或格式操作。
-				if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.quickOpen || a.wsSearchOpen || a.aiOpen || a.lightboxOpen {
+				if a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.quickOpen || a.wsSearchOpen || a.aiOpen || a.lightboxOpen || a.checkOpen {
 					return
 				}
 				if a.paletteOpen {
@@ -463,7 +465,7 @@ func (a *nativeApp) registerShortcuts() {
 }
 
 func (a *nativeApp) anyModalOpen() bool {
-	return a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.shortcutHelpOpen || a.paletteOpen || a.quickOpen || a.wsSearchOpen || a.aiOpen || a.lightboxOpen
+	return a.promptOpen || a.rawOpen || a.updateOpen || a.exportOpen || a.customThemeOpen || a.shortcutOpen || a.shortcutHelpOpen || a.paletteOpen || a.quickOpen || a.wsSearchOpen || a.aiOpen || a.lightboxOpen || a.checkOpen
 }
 
 func (a *nativeApp) viewPrompt() {

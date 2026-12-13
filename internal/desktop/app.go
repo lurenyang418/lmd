@@ -16,12 +16,20 @@ const welcome = "# Make room for a thought.\n\nA quiet afternoon. A simple docum
 // Run 装配原生桌面窗口并运行应用。文档服务仍复用 Files、Workspace 与 Assets，
 // 窗口内容由 MyGo 自己绘制，不再绑定网页，也不经 Page 或 Eval 读写编辑器。
 func Run() {
+	RunWithFiles(nil)
+}
+
+// RunWithFiles 启动原生桌面窗口，并在就绪后打开命令行传入的文档路径。
+func RunWithFiles(initialPaths []string) {
 	workspace := NewWorkspace()
 	files := &Files{store: documents.NewStore("A small thought.md", welcome), workspace: workspace}
 	prepareVerification(files)
 	updates := &Updates{}
 	assets := NewAssets(files)
 	app := newNativeApp(files, workspace, assets, updates)
+	if len(initialPaths) > 0 {
+		app.enqueueOpen(initialPaths)
+	}
 	// 启动前注册，才能收到双击或“打开方式”启动应用时带来的文档。
 	// 窗口尚未创建时只排队，创建后由主线程打开。
 	mygo.App.OnOpenFile(func(path string) {
