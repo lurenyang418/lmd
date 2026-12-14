@@ -37,6 +37,22 @@ func nativeApplicationMenu(app *nativeApp) *mygo.Menu {
 			{Role: mygo.RoleQuit},
 		}},
 		{Label: "文件", Submenu: []*mygo.MenuItem{
+			{ID: "new", Label: "新建文档", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
+				if win != nil && win == app.window() && !app.settingsOn {
+					app.command("new")
+				}
+			}},
+			{ID: "open", Label: "打开文件…", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
+				if win != nil && win == app.window() && !app.settingsOn {
+					app.command("open")
+				}
+			}},
+			{ID: "folder", Label: "打开文件夹…", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
+				if win != nil && win == app.window() && !app.settingsOn {
+					app.command("folder")
+				}
+			}},
+			mygo.Separator(),
 			{ID: "close-tab", Label: "关闭当前标签", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
 				if win != nil && win == app.window() && !app.settingsOn {
 					app.command("close-tab")
@@ -64,6 +80,7 @@ type nativeShortcuts struct {
 	Save           string `json:"save"`
 	SaveAs         string `json:"saveAs"`
 	Open           string `json:"open"`
+	OpenFolder     string `json:"openFolder"`
 	New            string `json:"new"`
 	Close          string `json:"close"`
 	Find           string `json:"find"`
@@ -93,7 +110,7 @@ type nativeShortcuts struct {
 
 func defaultNativeShortcuts() nativeShortcuts {
 	return nativeShortcuts{
-		Save: "Mod-s", SaveAs: "Mod-Shift-s", Open: "Mod-o", New: "Mod-n", Close: "Mod-w",
+		Save: "Mod-s", SaveAs: "Mod-Shift-s", Open: "Mod-o", OpenFolder: "Mod-Shift-o", New: "Mod-n", Close: "Mod-w",
 		Find: "Mod-f", FindReplace: "Mod-Shift-h",
 		Bold: "Mod-b", Italic: "Mod-i", Strike: "Mod-Shift-x", Code: "Mod-Shift-e",
 		Heading1: "Mod-Alt-1", Heading2: "Mod-Alt-2", Heading3: "Mod-Alt-3",
@@ -113,6 +130,7 @@ var shortcutActions = [...]struct {
 	{"save", "保存", "save", "文件操作", scopeDocument},
 	{"saveAs", "另存为", "save-as", "文件操作", scopeDocument},
 	{"open", "打开文件", "open", "文件操作", scopeDocument},
+	{"openFolder", "打开文件夹", "folder", "文件操作", scopeDocument},
 	{"new", "新建文档", "new", "文件操作", scopeDocument},
 	{"close", "关闭文档", "close-tab", "文件操作", scopeDocument},
 	{"find", "查找", "find", "查找与视图", scopeDocument},
@@ -149,6 +167,8 @@ func (s *nativeShortcuts) binding(action string) *string {
 		return &s.SaveAs
 	case "open":
 		return &s.Open
+	case "openFolder":
+		return &s.OpenFolder
 	case "new":
 		return &s.New
 	case "close":

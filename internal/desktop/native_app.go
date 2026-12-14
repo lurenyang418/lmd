@@ -398,11 +398,13 @@ type nativeApp struct {
 	seenText    map[string]string
 	scrollCache map[string]float32 // 按文档路径缓存的上次纵向滚动位置
 
-	closed      atomic.Bool
-	booted      atomic.Bool
-	fontsLoaded atomic.Bool
-	treeGen     atomic.Uint64
-	systemFonts []string
+	closed          atomic.Bool
+	booted          atomic.Bool
+	fontsLoaded     atomic.Bool
+	treeGen         atomic.Uint64
+	systemFonts     []string
+	pendingFolderMu sync.Mutex
+	pendingFolder   string
 
 	// verifyStep 由原生验证在挂载或帧同步时驱动界面，正式运行保持 nil。
 	verifyStep        func()
@@ -1022,7 +1024,9 @@ func (a *nativeApp) boot() {
 			}
 			a.openQueued()
 			a.persistSession()
-			a.reloadNavigation()
+			if !a.drainPendingFolder() {
+				a.reloadNavigation()
+			}
 		})
 	}()
 }
@@ -1330,11 +1334,74 @@ func isDroppableImagePath(path string) bool {
 	return false
 }
 
-// handleFileDrop 区分拖入的文件类型：图片直接导入当前文档，其余按文档打开。
+// enqueueOpenFolder 排队打开一个目录作为工作区；启动尚未完成时延后到 boot 结束后执行，避免与初始配置加载竞态。
+func (a *nativeApp) enqueueOpenFolder(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	a.pendingFolderMu.Lock()
+	a.pendingFolder = dir
+	a.pendingFolderMu.Unlock()
+	if a.booted.Load() {
+		a.update(func() {
+			a.drainPendingFolder()
+		})
+	}
+}
+
+func (a *nativeApp) drainPendingFolder() bool {
+	if !a.sessionReady {
+		return false
+	}
+	a.pendingFolderMu.Lock()
+	dir := a.pendingFolder
+	a.pendingFolder = ""
+	a.pendingFolderMu.Unlock()
+	if dir == "" {
+		return false
+	}
+	a.openFolderPath(dir)
+	return true
+}
+
+// openFolderPath 将指定目录切换为当前工作区，并展开侧栏“文档”视图。
+func (a *nativeApp) openFolderPath(dir string) {
+	if a.workspace == nil || strings.TrimSpace(dir) == "" {
+		return
+	}
+	go func() {
+		_, err := a.workspace.SwitchProject(dir)
+		a.update(func() {
+			if err != nil {
+				a.notice = "无法打开文件夹：" + err.Error()
+				return
+			}
+			a.openDirs = map[string]bool{}
+			a.sidebarMode = "documents"
+			if a.sidebar <= 0 {
+				w := a.settings.SidebarWidth
+				if w < sidebarMinWidth {
+					w = sidebarDefaultWidth
+				}
+				a.sidebar = w
+			}
+			a.reloadNavigation()
+		})
+	}()
+}
+
+// handleFileDrop 区分拖入路径类型：目录切换为工作区，图片直接导入当前文档，其余按文档打开。
 func (a *nativeApp) handleFileDrop(paths []string) {
 	var docs, images []string
+	var folder string
 	for _, p := range paths {
-		if strings.TrimSpace(p) == "" {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			folder = p
 			continue
 		}
 		if isDroppableImagePath(p) {
@@ -1342,6 +1409,9 @@ func (a *nativeApp) handleFileDrop(paths []string) {
 		} else {
 			docs = append(docs, p)
 		}
+	}
+	if folder != "" {
+		a.openFolderPath(folder)
 	}
 	if len(docs) > 0 {
 		a.enqueueOpen(docs)

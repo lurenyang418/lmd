@@ -24,21 +24,22 @@ func placeCode(box *blockBox, code, lang string, fontSize float32, cache *shapeC
 	}
 	y := float32(14)
 	pad := float32(codePad)
-	wrap := float32(0)
 	if source {
 		// 源码是整篇正文，不留代码块的内边距，超宽的行按栏宽折行。
 		y, pad = 0, 8
-		wrap = box.w - pad*2
-		if wrap < 40 {
-			wrap = 40
-		}
+	}
+	wrap := box.w - pad*2
+	if wrap < 40 {
+		wrap = 40
 	}
 	runesBefore := 0
 	for _, part := range parts {
-		pieces := []string{part}
-		if source {
-			pieces = wrapSource(cache, part, wrap, size)
+		pieces := wrapSource(cache, part, wrap, size)
+		var lineInks []inkKind
+		if !source {
+			lineInks = codeInks(part, lang)
 		}
+		pieceOffset := 0
 		for pi, piece := range pieces {
 			ln := line{block: box.index, y: box.y + y, ascent: m.Ascent + (lineH-m.Ascent-m.Descent)/2, height: lineH, prefix: pad, text: piece, origin: box.origin + runesBefore, count: len([]rune(piece)), newline: pi == len(pieces)-1, fontSize: size, fontCode: true}
 			g := cache.shape(piece, size, false, false, true)
@@ -46,14 +47,16 @@ func placeCode(box *blockBox, code, lang string, fontSize float32, cache *shapeC
 			ln.glyphs = g
 			if source {
 				ln.spans = sourceSpans(g, ln.origin, cache.sourceKinds)
-			} else {
-				ln.spans = codeSpans(g, piece, lang)
+			} else if len(lineInks) > 0 {
+				// 按完整逻辑行着色后再切分到折行片段，避免跨折行的字符串或注释丢失颜色。
+				ln.spans = codeSpansFromInks(g, lineInks, pieceOffset)
 			}
 			ln.width = advanceOf(g)
 			lay.lines = append(lay.lines, ln)
 			box.lines = append(box.lines, len(lay.lines)-1)
 			y += lineH
 			runesBefore += ln.count
+			pieceOffset += ln.count
 			if pi == len(pieces)-1 {
 				runesBefore++
 			}
@@ -78,7 +81,7 @@ func wrapSource(cache *shapeCache, part string, width, size float32) []string {
 	start := 0
 	for start < len(rs) {
 		rest := rs[start:]
-		fit := fitRunes(cache, styled{text: string(rest), code: true}, rest, width, size, false)
+		fit := fitRunesAtSize(cache, rest, width, size, false, false, true)
 		if fit <= 0 || fit > len(rest) {
 			fit = 1
 		}
@@ -128,7 +131,7 @@ func sourceSpans(glyphs []ui.Glyph, origin int, kinds []uint8) []paintSpan {
 }
 
 // codeSpans 给一行代码做最小着色：字符串字面量用强调色，行注释用次要色。
-func codeSpans(glyphs []ui.Glyph, text, lang string) []paintSpan {
+func codeInks(text, lang string) []inkKind {
 	rs := []rune(text)
 	inks := make([]inkKind, len(rs)+1)
 	hash := false
@@ -166,9 +169,17 @@ func codeSpans(glyphs []ui.Glyph, text, lang string) []paintSpan {
 	if !colored {
 		return nil
 	}
+	return inks
+}
+
+func codeSpansFromInks(glyphs []ui.Glyph, inks []inkKind, offset int) []paintSpan {
+	if len(inks) == 0 {
+		return nil
+	}
+	last := len(inks) - 1
 	var spans []paintSpan
 	for _, g := range glyphs {
-		ink := inks[max(0, min(g.Cluster, len(rs)))]
+		ink := inks[max(0, min(offset+g.Cluster, last))]
 		end := g.X + g.Advance
 		if n := len(spans); n > 0 && spans[n-1].ink == ink {
 			spans[n-1].glyphs = append(spans[n-1].glyphs, g)
@@ -180,6 +191,10 @@ func codeSpans(glyphs []ui.Glyph, text, lang string) []paintSpan {
 		spans = append(spans, paintSpan{glyphs: []ui.Glyph{g}, endX: end, ink: ink})
 	}
 	return spans
+}
+
+func codeSpans(glyphs []ui.Glyph, text, lang string) []paintSpan {
+	return codeSpansFromInks(glyphs, codeInks(text, lang), 0)
 }
 
 // fitTableWidths 保留能完整显示的短列，只有超出公平份额的长列需要换行。

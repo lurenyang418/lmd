@@ -57,7 +57,6 @@ func (a *nativeApp) paletteCommands() []paletteCommand {
 		{id: "ai-summary", label: "AI 生成全文摘要", category: "查找与视图", command: "ai-summary", run: func() { a.command("ai-summary") }},
 		{id: "ai-titles", label: "AI 拟标题建议", category: "查找与视图", command: "ai-titles", run: func() { a.command("ai-titles") }},
 		{id: "reopen-tab", label: "重新打开已关闭标签", category: "文件操作", command: "reopen-tab", shortcut: "Mod-Shift-t", run: func() { a.command("reopen-tab") }},
-		{id: "folder", label: "打开文件夹…", category: "文件操作", command: "folder", run: func() { a.command("folder") }},
 		{id: "reload", label: "从磁盘重新加载", category: "文件操作", command: "reload", run: func() { a.command("reload") }},
 		{id: "copy-rich-html", label: "复制为富文本（公众号 / 飞书）", category: "导出", command: "copy-rich-html", run: func() { a.command("copy-rich-html") }},
 		{id: "doc-check", label: "文档体检（检查断链与缺图）", category: "导出", command: "doc-check", run: func() { a.command("doc-check") }},

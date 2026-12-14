@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"log"
+	"os"
 	"runtime"
 
 	"github.com/egoist/mygo"
@@ -27,12 +28,24 @@ func RunWithFiles(initialPaths []string) {
 	updates := &Updates{}
 	assets := NewAssets(files)
 	app := newNativeApp(files, workspace, assets, updates)
-	if len(initialPaths) > 0 {
-		app.enqueueOpen(initialPaths)
+	var initialFiles []string
+	for _, p := range initialPaths {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			app.enqueueOpenFolder(p)
+		} else {
+			initialFiles = append(initialFiles, p)
+		}
 	}
-	// 启动前注册，才能收到双击或“打开方式”启动应用时带来的文档。
+	if len(initialFiles) > 0 {
+		app.enqueueOpen(initialFiles)
+	}
+	// 启动前注册，才能收到双击或“打开方式”启动应用时带来的文档或文件夹。
 	// 窗口尚未创建时只排队，创建后由主线程打开。
 	mygo.App.OnOpenFile(func(path string) {
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			app.enqueueOpenFolder(path)
+			return
+		}
 		app.enqueueOpen([]string{path})
 	})
 	mygo.App.WhenReady(func() {

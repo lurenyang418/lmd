@@ -1125,3 +1125,18 @@ func TestScrollYRestore(t *testing.T) {
 		t.Fatalf("首帧排版后应恢复滚动位置，实际 %v", ed.ScrollY())
 	}
 }
+
+func TestCodeBlockSoftWrapsWithoutHorizontalOverflow(t *testing.T) {
+	longCmd := "--initial-cluster 'infra1=http://127.0.0.1:12380,infra2=http://127.0.0.1:22380,infra3=http://127.0.0.1:32380' --initial-cluster-state new --enable-pprof --logger=zap"
+	ed, tt := newTest(t, "```sh\n"+longCmd+"\n```\n")
+	tt.Image()
+	if len(ed.lay.lines) < 2 {
+		t.Fatalf("超长代码块行应按栏宽软折行，实际行数 = %d", len(ed.lay.lines))
+	}
+	if ed.lay.width > 640 {
+		t.Fatalf("软折行后画布宽度不应超过视口 640，实际 = %v", ed.lay.width)
+	}
+	if strings.TrimSpace(ed.Text()) != longCmd {
+		t.Fatalf("软折行不应改变真实文本: got=%q", ed.Text())
+	}
+}

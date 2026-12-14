@@ -335,3 +335,16 @@ func TestDocumentCheckAndAnchorRepair(t *testing.T) {
 		t.Fatalf("修复锚点失败: ok=%v fixed=%q", ok, fixed)
 	}
 }
+
+func TestOpenFolderShortcutDefault(t *testing.T) {
+	s := defaultNativeShortcuts()
+	if s.OpenFolder != "Mod-Shift-o" {
+		t.Fatalf("OpenFolder 默认快捷键应为 Mod-Shift-o，实际 = %q", s.OpenFolder)
+	}
+	if ptr := s.binding("openFolder"); ptr == nil || *ptr != "Mod-Shift-o" {
+		t.Fatalf("binding(openFolder) 异常: %v", ptr)
+	}
+	if other := shortcutConflict(s, "find", "Mod-Shift-o"); other != "openFolder" {
+		t.Fatalf("应检测到与 openFolder 冲突，实际 = %q", other)
+	}
+}

@@ -372,17 +372,19 @@ func styledSize(seg styled, size float32) float32 {
 }
 
 func fitRunes(cache *shapeCache, seg styled, rs []rune, width, size float32, headingBold bool) int {
+	return fitRunesAtSize(cache, rs, width, styledSize(seg, size), headingBold || seg.bold, seg.italic, seg.code)
+}
+
+func fitRunesAtSize(cache *shapeCache, rs []rune, width, segSize float32, bold, italic, code bool) int {
 	if width <= 0 || len(rs) == 0 {
 		return 0
 	}
-	segSize := styledSize(seg, size)
-	bold := headingBold || seg.bold
 	// 先做指数倍增探针找到第一个超宽的位置 hi，避免对超长段落的递减后缀重复全量塑形与污染缓存。
 	probe := max(1, int(width/max(segSize*0.5, 1)))
 	lo := 0
 	hi := min(len(rs), probe)
 	for {
-		w := measureProbe(cache, string(rs[:hi]), segSize, bold, seg.italic, seg.code)
+		w := measureProbe(cache, string(rs[:hi]), segSize, bold, italic, code)
 		if w <= width {
 			if hi == len(rs) {
 				return len(rs)
@@ -398,7 +400,7 @@ func fitRunes(cache *shapeCache, seg styled, rs []rune, width, size float32, hea
 	low, high := lo+1, hi-1
 	for low <= high {
 		mid := (low + high) / 2
-		w := measureProbe(cache, string(rs[:mid]), segSize, bold, seg.italic, seg.code)
+		w := measureProbe(cache, string(rs[:mid]), segSize, bold, italic, code)
 		if w <= width {
 			best = mid
 			low = mid + 1
