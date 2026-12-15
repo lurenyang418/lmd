@@ -122,3 +122,30 @@ func ImageWidth(size string) int {
 	n, _ := strconv.Atoi(w)
 	return n
 }
+
+// ImageDimensions 解析图片尺寸规格（支持像素如 300、300x200、x200 以及百分比宽度如 50%），
+// 返回期望的宽与高（0 表示未指定，按原图宽高比推导）。
+func ImageDimensions(size string, containerWidth float32) (w, h float32) {
+	if size == "" {
+		return 0, 0
+	}
+	ws, hs, _ := strings.Cut(size, "x")
+	if ws != "" {
+		if strings.HasSuffix(ws, "%") {
+			if pct, err := strconv.ParseFloat(strings.TrimSuffix(ws, "%"), 32); err == nil && pct > 0 && containerWidth > 0 {
+				if pct > 100 {
+					pct = 100
+				}
+				w = containerWidth * float32(pct) / 100
+			}
+		} else if n, err := strconv.Atoi(ws); err == nil && n > 0 {
+			w = float32(n)
+		}
+	}
+	if hs != "" {
+		if n, err := strconv.Atoi(hs); err == nil && n > 0 {
+			h = float32(n)
+		}
+	}
+	return w, h
+}

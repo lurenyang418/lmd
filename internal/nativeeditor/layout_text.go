@@ -201,11 +201,42 @@ func placeText(box *blockBox, b richtext.Block, inner, fontSize, ratio float32, 
 						w = 12
 					}
 					if seg.imageBlock && pw > 0 && ph > 0 {
-						w = width
-						if want := float32(richtext.ImageWidth(seg.imageSize)); want > 0 {
-							w = min(w, want)
+						wantW, wantH := richtext.ImageDimensions(seg.imageSize, width)
+						switch {
+						case wantW > 0 && wantH > 0:
+							w = wantW
+							imageHeight = wantH + 2
+							if w > width {
+								imageHeight = wantH*(width/w) + 2
+								w = width
+							}
+						case wantW > 0:
+							w = min(width, wantW)
+							imageHeight = w*float32(ph)/float32(pw) + 2
+						case wantH > 0:
+							w = wantH * float32(pw) / float32(ph)
+							imageHeight = wantH + 2
+							if w > width {
+								imageHeight = wantH*(width/w) + 2
+								w = width
+							}
+						default:
+							w = width
+							imageHeight = w*float32(ph)/float32(pw) + 2
 						}
-						imageHeight = w*float32(ph)/float32(pw) + 2
+					} else if seg.imageSize != "" && pw > 0 && ph > 0 {
+						wantW, wantH := richtext.ImageDimensions(seg.imageSize, width)
+						if wantW > 0 {
+							w = min(width, wantW)
+							if wantH > 0 {
+								imageHeight = max(imageHeight, wantH+2)
+							} else {
+								imageHeight = max(imageHeight, w*float32(ph)/float32(pw)+2)
+							}
+						} else if wantH > 0 {
+							w = min(width, wantH*float32(pw)/float32(ph))
+							imageHeight = max(imageHeight, wantH+2)
+						}
 					}
 					g = nil
 				}
@@ -330,6 +361,16 @@ func placeText(box *blockBox, b richtext.Block, inner, fontSize, ratio float32, 
 		ln.height = max(ln.height, imageHeight)
 		ln.y = box.y + y
 		ln.width = x
+		if b.Align == richtext.AlignCenter || b.Align == richtext.AlignRight {
+			contentW := ln.width - inset
+			var dx float32
+			if b.Align == richtext.AlignCenter {
+				dx = max(0, (width-contentW)/2)
+			} else {
+				dx = max(0, width-contentW)
+			}
+			shiftLine(&ln, dx)
+		}
 		// 行尾若还有剩余，这一行是软换行，不占文档 rune。
 
 		lay.lines = append(lay.lines, ln)
@@ -351,6 +392,21 @@ func placeText(box *blockBox, b richtext.Block, inner, fontSize, ratio float32, 
 		y += 12
 	}
 	return y
+}
+
+// shiftLine 把一整行的字形、跨度、内联元素与宽度统一右移 dx，供居中或右对齐复用。
+func shiftLine(ln *line, dx float32) {
+	if dx <= 0 {
+		return
+	}
+	ln.prefix += dx
+	shiftGlyphs(ln.glyphs, dx)
+	for i := range ln.spans {
+		shiftGlyphs(ln.spans[i].glyphs, dx)
+		shiftGlyphs(ln.spans[i].display, dx)
+		ln.spans[i].endX += dx
+	}
+	ln.width += dx
 }
 
 // mathBox 返回行内公式的排版结果；光标在公式内部或源码不受支持时返回 nil。

@@ -961,11 +961,19 @@ func buildRichCopyHTML(body string, theme exporttheme.Theme, cfg exporttheme.Con
 	preStyle := fmt.Sprintf(`margin:14px 0;padding:12px 14px;background:%s;color:%s;border-radius:8px;overflow-x:auto;font-family:%s;font-size:%.0fpx;line-height:1.6;`, codeBG, theme.Ink, theme.CodeFont, max(12, fontSize-2))
 	thBase := fmt.Sprintf(`padding:8px 10px;border-bottom:1.5px solid %s;background:%s;color:%s;font-weight:600;`, theme.Border, theme.Surface, headingColor)
 	tdBase := fmt.Sprintf(`padding:8px 10px;border-bottom:1px solid %s;color:%s;`, theme.Border, theme.Ink)
+	h1Base := fmt.Sprintf(`margin:24px 0 14px;font-size:%.0fpx;font-weight:700;line-height:1.35;color:%s;`, fontSize*1.65, headingColor)
+	h2Base := fmt.Sprintf(`margin:22px 0 12px;font-size:%.0fpx;font-weight:700;line-height:1.4;color:%s;`, fontSize*1.35, headingColor)
+	h3Base := fmt.Sprintf(`margin:18px 0 10px;font-size:%.0fpx;font-weight:600;line-height:1.45;color:%s;`, fontSize*1.15, headingColor)
+	pBase := fmt.Sprintf(`margin:0 0 14px;line-height:%.2f;color:%s;`, lineHeight, theme.Ink)
 	r := strings.NewReplacer(
-		"<h1>", fmt.Sprintf(`<h1 style="margin:24px 0 14px;font-size:%.0fpx;font-weight:700;line-height:1.35;color:%s;">`, fontSize*1.65, headingColor),
-		"<h2>", fmt.Sprintf(`<h2 style="margin:22px 0 12px;font-size:%.0fpx;font-weight:700;line-height:1.4;color:%s;">`, fontSize*1.35, headingColor),
-		"<h3>", fmt.Sprintf(`<h3 style="margin:18px 0 10px;font-size:%.0fpx;font-weight:600;line-height:1.45;color:%s;">`, fontSize*1.15, headingColor),
-		"<p>", fmt.Sprintf(`<p style="margin:0 0 14px;line-height:%.2f;color:%s;">`, lineHeight, theme.Ink),
+		`<h1 style="`, fmt.Sprintf(`<h1 style="%s`, h1Base),
+		"<h1>", fmt.Sprintf(`<h1 style="%s">`, h1Base),
+		`<h2 style="`, fmt.Sprintf(`<h2 style="%s`, h2Base),
+		"<h2>", fmt.Sprintf(`<h2 style="%s">`, h2Base),
+		`<h3 style="`, fmt.Sprintf(`<h3 style="%s`, h3Base),
+		"<h3>", fmt.Sprintf(`<h3 style="%s">`, h3Base),
+		`<p style="`, fmt.Sprintf(`<p style="%s`, pBase),
+		"<p>", fmt.Sprintf(`<p style="%s">`, pBase),
 		"<blockquote>", fmt.Sprintf(`<blockquote style="margin:14px 0;padding:10px 14px;border-left:3px solid %s;background:%s;color:%s;border-radius:6px;">`, theme.Border, theme.Surface, theme.Muted),
 		"<pre><code>", fmt.Sprintf(`<pre style="%s"><code style="background:transparent;padding:0;font-family:inherit;font-size:inherit;">`, preStyle),
 		"<pre><code ", fmt.Sprintf(`<pre style="%s"><code style="background:transparent;padding:0;font-family:inherit;font-size:inherit;" `, preStyle),

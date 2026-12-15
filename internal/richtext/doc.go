@@ -152,7 +152,8 @@ type Block struct {
 	URL        string // 图片地址
 	Title      string // 图片标题
 	Wiki       bool   // 图片原文是 ![[名称]] 形式的嵌入，URL 是逐段转义后的相对地址
-	Size       string // 嵌入指定的显示尺寸，形如 300 或 300x200
+	Size       string // 嵌入或 HTML 指定的显示尺寸，形如 300、300x200、x200、50%
+	Align      Align  // HTML 对齐（align / text-align / <center>），普通块为 AlignNone
 	Raw        string // 未支持语法的原文
 }
 

@@ -478,6 +478,8 @@ func trimTrailingBreak(s string) string {
 func loneImage(p *ast.Paragraph, src []byte) (editBlock, bool) {
 	var img *ast.Image
 	var wiki *wikiImage
+	var htmlImg Block
+	hasHTMLImg := false
 	count := 0
 	for c := p.FirstChild(); c != nil; c = c.NextSibling() {
 		switch t := c.(type) {
@@ -487,6 +489,14 @@ func loneImage(p *ast.Paragraph, src []byte) (editBlock, bool) {
 		case *wikiImage:
 			wiki = t
 			count++
+		case *ast.RawHTML:
+			parsed, ok := parseHTMLImgTag(string(t.Segments.Value(src)))
+			if !ok {
+				return editBlock{}, false
+			}
+			htmlImg = parsed
+			hasHTMLImg = true
+			count++
 		case *ast.Text:
 			if len(bytes.TrimSpace(t.Value(src))) != 0 {
 				return editBlock{}, false
@@ -494,6 +504,9 @@ func loneImage(p *ast.Paragraph, src []byte) (editBlock, bool) {
 		default:
 			return editBlock{}, false
 		}
+	}
+	if count == 1 && hasHTMLImg {
+		return editBlock{Block: htmlImg}, true
 	}
 	if count == 1 && wiki != nil {
 		address, _ := wikiURL(wiki.target)
@@ -906,7 +919,17 @@ func walkInline(n ast.Node, src []byte, marks Mark, link *Link, out *[]Run) bool
 			img := &InlineImage{Alt: t.alt, URL: address, Wiki: true, Size: t.size}
 			*out = append(*out, Run{Text: objectReplacement, Marks: marks, Link: cloneLink(link), Image: img})
 		case *ast.RawHTML:
-			if !applyInlineHTML(string(t.Segments.Value(src)), &marks) {
+			raw := string(t.Segments.Value(src))
+			if parsed, ok := parseHTMLImgTag(raw); ok {
+				img := &InlineImage{Alt: parsed.Alt, URL: parsed.URL, Title: parsed.Title, Size: parsed.Size}
+				*out = append(*out, Run{Text: objectReplacement, Marks: marks, Link: cloneLink(link), Image: img})
+				continue
+			}
+			if isHTMLBreakTag(raw) {
+				*out = append(*out, Run{Text: "\n", Marks: marks, Link: cloneLink(link)})
+				continue
+			}
+			if !applyInlineHTML(raw, &marks) {
 				return false
 			}
 		default:

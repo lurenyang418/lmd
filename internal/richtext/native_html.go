@@ -3,6 +3,7 @@ package richtext
 import (
 	"encoding/xml"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
@@ -134,6 +135,7 @@ func parseNativeHTML(source string, nextID *int) ([]editBlock, bool) {
 		tag   string
 		marks Mark
 		link  *Link
+		align Align
 	}
 	stack := []state{{tag: "leafmark"}}
 	var out []editBlock
@@ -171,6 +173,9 @@ func parseNativeHTML(source string, nextID *int) ([]editBlock, bool) {
 			for _, a := range t.Attr {
 				attrs[strings.ToLower(a.Name.Local)] = a.Value
 			}
+			if al := parseHTMLAlign(tag, attrs); al != AlignNone {
+				next.align = al
+			}
 			switch tag {
 			case "leafmark", "span":
 			case "b", "strong":
@@ -197,16 +202,19 @@ func parseNativeHTML(source string, nextID *int) ([]editBlock, bool) {
 				next.link = &Link{URL: attrs["href"], Title: attrs["title"]}
 			case "br":
 				appendRun(&current.Runs, "\n", next.marks, next.link)
-			case "p", "div", "section", "article":
+			case "p", "div", "section", "article", "center":
 				flush()
+				current.Align = next.align
 			case "h1", "h2", "h3", "h4", "h5", "h6":
 				flush()
 				current.Kind = Heading
 				current.Level = int(tag[1] - '0')
+				current.Align = next.align
 			case "blockquote":
 				flush()
 				current.Kind = Quote
 				current.Level = 1
+				current.Align = next.align
 			case "pre":
 				flush()
 				current.Kind = Code
@@ -239,7 +247,14 @@ func parseNativeHTML(source string, nextID *int) ([]editBlock, bool) {
 			case "summary":
 			case "img":
 				flush()
-				current = Block{Kind: Image, URL: attrs["src"], Alt: attrs["alt"], Title: attrs["title"]}
+				current = Block{
+					Kind:  Image,
+					URL:   attrs["src"],
+					Alt:   attrs["alt"],
+					Title: attrs["title"],
+					Size:  parseHTMLImageSize(attrs),
+					Align: next.align,
+				}
 				flush()
 			default:
 				return nil, false
@@ -248,7 +263,7 @@ func parseNativeHTML(source string, nextID *int) ([]editBlock, bool) {
 		case xml.EndElement:
 			tag := strings.ToLower(t.Name.Local)
 			switch tag {
-			case "p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "li", "details":
+			case "p", "div", "section", "article", "center", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "li", "details":
 				flush()
 				if tag == "details" && len(parents) > 0 {
 					seal()
@@ -257,6 +272,9 @@ func parseNativeHTML(source string, nextID *int) ([]editBlock, bool) {
 			}
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
+			}
+			if current.Kind == Paragraph && len(current.Runs) == 0 {
+				current.Align = stack[len(stack)-1].align
 			}
 		case xml.CharData:
 			value := string(t)
@@ -277,4 +295,160 @@ func parseNativeHTML(source string, nextID *int) ([]editBlock, bool) {
 	flush()
 	seal()
 	return out, len(out) > 0
+}
+
+// parseHTMLAlign 提取标签上的水平对齐方式：支持 <center>、align 属性及 style="text-align: ..."。
+func parseHTMLAlign(tag string, attrs map[string]string) Align {
+	if tag == "center" {
+		return AlignCenter
+	}
+	if a := alignFromWord(attrs["align"]); a != AlignNone {
+		return a
+	}
+	if style := attrs["style"]; style != "" {
+		for _, decl := range strings.Split(style, ";") {
+			k, v, ok := strings.Cut(decl, ":")
+			if !ok {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(k), "text-align") {
+				if a := alignFromWord(v); a != AlignNone {
+					return a
+				}
+			}
+		}
+	}
+	return AlignNone
+}
+
+func alignFromWord(s string) Align {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "left", "start":
+		return AlignLeft
+	case "center":
+		return AlignCenter
+	case "right", "end":
+		return AlignRight
+	default:
+		return AlignNone
+	}
+}
+
+// parseHTMLImageSize 从 <img> 的 width / height 属性或 style 样式提取尺寸规格，
+// 归一化为 "300"、"300x200"、"x200" 或 "50%" 形式。
+func parseHTMLImageSize(attrs map[string]string) string {
+	w := normalizeHTMLDim(attrs["width"], true)
+	h := normalizeHTMLDim(attrs["height"], false)
+	if style := attrs["style"]; style != "" {
+		var maxW string
+		for _, decl := range strings.Split(style, ";") {
+			k, v, ok := strings.Cut(decl, ":")
+			if !ok {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(k)) {
+			case "width":
+				if dim := normalizeHTMLDim(v, true); dim != "" {
+					w = dim
+				}
+			case "max-width":
+				if dim := normalizeHTMLDim(v, true); dim != "" {
+					maxW = dim
+				}
+			case "height":
+				if dim := normalizeHTMLDim(v, false); dim != "" {
+					h = dim
+				}
+			}
+		}
+		if w == "" && maxW != "" {
+			w = maxW
+		}
+	}
+	if w == "" && h == "" {
+		return ""
+	}
+	if h == "" {
+		return w
+	}
+	return w + "x" + h
+}
+
+func normalizeHTMLDim(raw string, allowPercent bool) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimSuffix(s, "!important")
+	s = strings.TrimSpace(s)
+	if s == "" || s == "auto" {
+		return ""
+	}
+	if strings.HasSuffix(s, "%") {
+		if !allowPercent {
+			return ""
+		}
+		num := strings.TrimSpace(strings.TrimSuffix(s, "%"))
+		if v, err := strconv.ParseFloat(num, 64); err == nil && v > 0 {
+			if v > 100 {
+				v = 100
+			}
+			if v == float64(int(v)) {
+				return strconv.Itoa(int(v)) + "%"
+			}
+			return strconv.FormatFloat(v, 'f', -1, 64) + "%"
+		}
+		return ""
+	}
+	s = strings.TrimSpace(strings.TrimSuffix(s, "px"))
+	if v, err := strconv.ParseFloat(s, 64); err == nil && v > 0 {
+		n := int(v + 0.5)
+		if n > 0 {
+			return strconv.Itoa(n)
+		}
+	}
+	return ""
+}
+
+// parseHTMLImgTag 解析单个独立的 <img ...> 标签为图片块，供段落单图和行内 HTML 图片复用。
+func parseHTMLImgTag(raw string) (Block, bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) < 5 || !strings.HasPrefix(strings.ToLower(s), "<img") {
+		return Block{}, false
+	}
+	if s[4] != ' ' && s[4] != '\t' && s[4] != '\n' && s[4] != '\r' && s[4] != '/' && s[4] != '>' {
+		return Block{}, false
+	}
+	if end := tagClose(s, 0); end != len(s)-1 {
+		return Block{}, false
+	}
+	dec := xml.NewDecoder(strings.NewReader(normalizeBareAttrs(s)))
+	dec.Strict = false
+	dec.AutoClose = xml.HTMLAutoClose
+	dec.Entity = xml.HTMLEntity
+	tok, err := dec.Token()
+	if err != nil {
+		return Block{}, false
+	}
+	start, ok := tok.(xml.StartElement)
+	if !ok || !strings.EqualFold(start.Name.Local, "img") {
+		return Block{}, false
+	}
+	attrs := map[string]string{}
+	for _, a := range start.Attr {
+		attrs[strings.ToLower(a.Name.Local)] = a.Value
+	}
+	if strings.TrimSpace(attrs["src"]) == "" {
+		return Block{}, false
+	}
+	return Block{
+		Kind:  Image,
+		URL:   attrs["src"],
+		Alt:   attrs["alt"],
+		Title: attrs["title"],
+		Size:  parseHTMLImageSize(attrs),
+		Align: parseHTMLAlign("img", attrs),
+	}, true
+}
+
+func isHTMLBreakTag(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	return s == "<br>" || s == "<br/>" || s == "<br />"
 }

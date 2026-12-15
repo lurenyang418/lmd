@@ -380,23 +380,40 @@ func placePlaceholder(box *blockBox, b richtext.Block, fontSize float32, cache *
 
 func placeImage(box *blockBox, b richtext.Block, images map[string]*Picture, fontSize float32, cache *shapeCache) float32 {
 	box.alt = b.Alt
+	box.align = b.Align
 	h := float32(72)
 	if bm := images[b.URL]; bm != nil {
 		w, ih := bm.Size()
 		box.image = bm
-		if w > 0 {
-			shown := box.w
-			if want := float32(richtext.ImageWidth(b.Size)); want > 0 {
-				// 嵌入语法指定了宽度时按该宽度显示，不超过正文宽度。
-				if want < shown {
-					shown = want
+		if w > 0 && ih > 0 {
+			wantW, wantH := richtext.ImageDimensions(b.Size, box.w)
+			shownW := box.w
+			switch {
+			case wantW > 0 && wantH > 0:
+				shownW = wantW
+				h = wantH
+				if shownW > box.w {
+					h *= box.w / shownW
+					shownW = box.w
 				}
-			} else if bm.vector == nil && float32(w) < shown {
-				// 位图按标准 Markdown max-width: 100% 处理：不超原尺寸放大，超过正文宽度才等比缩小。
-				shown = float32(w)
+			case wantW > 0:
+				shownW = min(box.w, wantW)
+				h = float32(ih) * (shownW / float32(w))
+			case wantH > 0:
+				h = wantH
+				shownW = float32(w) * (h / float32(ih))
+				if shownW > box.w {
+					h *= box.w / shownW
+					shownW = box.w
+				}
+			default:
+				if bm.vector == nil && float32(w) < shownW {
+					// 位图按标准 Markdown max-width: 100% 处理：不超原尺寸放大，超过正文宽度才等比缩小。
+					shownW = float32(w)
+				}
+				h = float32(ih) * (shownW / float32(w))
 			}
-			scale := shown / float32(w)
-			h = float32(ih) * scale
+			box.imageW = shownW
 		}
 	}
 	if b.Alt != "" {

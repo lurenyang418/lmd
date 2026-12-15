@@ -92,6 +92,8 @@ type blockBox struct {
 	origin      int
 	runes       int
 	image       *Picture
+	imageW      float32        // 图片块实际绘制宽度（支持显式宽高与对齐）
+	align       richtext.Align // 块的水平对齐方式
 	alt         string
 	raw         bool
 	tableHeader bool // 表格是否有表头行，绘制阶段不再读取文档块副本

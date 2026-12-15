@@ -244,16 +244,34 @@ func (e *Editor) paintBlock(p *ui.Painter, r ui.Rect, b blockBox, top, bottom fl
 			if b.alt != "" {
 				ih -= e.fontSize + 6
 			}
-			rw := b.w
-			if pw, ph := b.image.Size(); pw > 0 && ph > 0 && ih > 0 {
-				rw = min(b.w, float32(pw)*(ih/float32(ph)))
+			rw := b.imageW
+			if rw <= 0 {
+				rw = b.w
+				if pw, ph := b.image.Size(); pw > 0 && ph > 0 && ih > 0 {
+					rw = min(b.w, float32(pw)*(ih/float32(ph)))
+				}
 			}
-			b.image.paint(p, ui.Rect{X: x, Y: y, W: rw, H: ih}, theme.Dark)
+			imgX := alignedOffset(x, b.w, rw, b.align)
+			b.image.paint(p, ui.Rect{X: imgX, Y: y, W: rw, H: ih}, theme.Dark)
 		} else {
-			p.Fill(ui.Rect{X: x, Y: y, W: min(b.w, 240), H: 64}, theme.Surface, containerRadius)
+			pw := min(b.w, 240)
+			imgX := alignedOffset(x, b.w, pw, b.align)
+			p.Fill(ui.Rect{X: imgX, Y: y, W: pw, H: 64}, theme.Surface, containerRadius)
 		}
 	case richtext.TableBlock:
 		e.paintTableGrid(p, x, y, b, top, bottom, clip, theme)
+	}
+}
+
+// alignedOffset 按块水平对齐计算内容绘制起点。
+func alignedOffset(x, boxW, itemW float32, align richtext.Align) float32 {
+	switch align {
+	case richtext.AlignCenter:
+		return x + max(0, (boxW-itemW)/2)
+	case richtext.AlignRight:
+		return x + max(0, boxW-itemW)
+	default:
+		return x
 	}
 }
 

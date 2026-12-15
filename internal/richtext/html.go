@@ -270,7 +270,7 @@ func writeLeaf(out *strings.Builder, b *editBlock, image func(url string) string
 	switch b.Kind {
 	case Heading:
 		tag := "h" + strconv.Itoa(max(1, min(b.Level, 6)))
-		out.WriteString("<" + tag + ">")
+		out.WriteString("<" + tag + alignStyleAttr(b.Align) + ">")
 		writeRunsNumbered(out, b.Runs, r, numbers, refs, image)
 		out.WriteString("</" + tag + ">\n")
 	case List, Task:
@@ -278,7 +278,7 @@ func writeLeaf(out *strings.Builder, b *editBlock, image func(url string) string
 		out.WriteByte('\n')
 	case Quote, Callout:
 		if len(b.Runs) > 0 {
-			out.WriteString("<p>")
+			out.WriteString("<p" + alignStyleAttr(b.Align) + ">")
 			writeRunsNumbered(out, b.Runs, r, numbers, refs, image)
 			out.WriteString("</p>\n")
 		}
@@ -303,7 +303,7 @@ func writeLeaf(out *strings.Builder, b *editBlock, image func(url string) string
 				src = mapped
 			}
 		}
-		out.WriteString(`<p><img src="` + html.EscapeString(src) + `" alt="` + html.EscapeString(b.Alt) + `"` + title + imageSize(b.Size) + "></p>\n")
+		out.WriteString(`<p` + alignStyleAttr(b.Align) + `><img src="` + html.EscapeString(src) + `" alt="` + html.EscapeString(b.Alt) + `"` + title + imageSize(b.Size) + "></p>\n")
 	case Raw:
 		source := b.Raw
 		if source == "" {
@@ -317,13 +317,117 @@ func writeLeaf(out *strings.Builder, b *editBlock, image func(url string) string
 			out.WriteString("<pre>" + html.EscapeString(source) + "</pre>\n")
 			break
 		}
-		// 原始 HTML 里的脚本不进入导出文件，其余内容保持原样。
-		out.WriteString(stripActiveContent(buf.String()))
+		// 原始 HTML 里的脚本不进入导出文件，其余内容保持原样；并改写其中本地图片地址以支持离线导出。
+		safe := stripActiveContent(buf.String())
+		if image != nil {
+			safe = rewriteRawHTMLImages(safe, image)
+		}
+		out.WriteString(safe)
 	default:
-		out.WriteString("<p>")
+		out.WriteString("<p" + alignStyleAttr(b.Align) + ">")
 		writeRunsNumbered(out, b.Runs, r, numbers, refs, image)
 		out.WriteString("</p>\n")
 	}
+}
+
+func alignStyleAttr(a Align) string {
+	switch a {
+	case AlignLeft:
+		return ` style="text-align:left"`
+	case AlignCenter:
+		return ` style="text-align:center"`
+	case AlignRight:
+		return ` style="text-align:right"`
+	default:
+		return ""
+	}
+}
+
+// rewriteRawHTMLImages 改写保留为 Raw 的原生 HTML 片段里的 <img src="...">，
+// 让复杂 HTML 块内的本地相对图片也能在离线 HTML / PDF 导出时内嵌。
+func rewriteRawHTMLImages(s string, image func(url string) string) string {
+	if image == nil || !strings.Contains(strings.ToLower(s), "<img") {
+		return s
+	}
+	var out strings.Builder
+	i := 0
+	for i < len(s) {
+		rel := strings.IndexByte(s[i:], '<')
+		if rel < 0 {
+			out.WriteString(s[i:])
+			break
+		}
+		out.WriteString(s[i : i+rel])
+		i += rel
+		end := tagClose(s, i)
+		if end < 0 {
+			out.WriteString(s[i:])
+			break
+		}
+		tag := s[i : end+1]
+		lower := strings.ToLower(tag)
+		if strings.HasPrefix(lower, "<img") && len(tag) > 4 && (tag[4] == ' ' || tag[4] == '\t' || tag[4] == '\n' || tag[4] == '\r') {
+			out.WriteString(rewriteImgTagSrc(tag, image))
+		} else {
+			out.WriteString(tag)
+		}
+		i = end + 1
+	}
+	return out.String()
+}
+
+func rewriteImgTagSrc(tag string, image func(url string) string) string {
+	var out strings.Builder
+	i := 0
+	for i < len(tag) {
+		if tag[i] == '"' || tag[i] == '\'' {
+			q := tag[i]
+			start := i
+			i++
+			for i < len(tag) && tag[i] != q {
+				i++
+			}
+			if i < len(tag) {
+				i++
+			}
+			out.WriteString(tag[start:i])
+			continue
+		}
+		if (tag[i] == 's' || tag[i] == 'S') && i+4 < len(tag) && strings.EqualFold(tag[i:i+3], "src") {
+			prevOK := i == 0 || tag[i-1] == ' ' || tag[i-1] == '\t' || tag[i-1] == '\n' || tag[i-1] == '\r'
+			j := i + 3
+			for j < len(tag) && (tag[j] == ' ' || tag[j] == '\t') {
+				j++
+			}
+			if prevOK && j < len(tag) && tag[j] == '=' {
+				j++
+				for j < len(tag) && (tag[j] == ' ' || tag[j] == '\t') {
+					j++
+				}
+				if j < len(tag) && (tag[j] == '"' || tag[j] == '\'') {
+					q := tag[j]
+					vStart := j + 1
+					vEnd := vStart
+					for vEnd < len(tag) && tag[vEnd] != q {
+						vEnd++
+					}
+					if vEnd < len(tag) {
+						rawSrc := html.UnescapeString(tag[vStart:vEnd])
+						if mapped := image(rawSrc); mapped != "" {
+							out.WriteString(tag[i : j+1])
+							out.WriteString(html.EscapeString(mapped))
+							out.WriteByte(q)
+							i = vEnd + 1
+							continue
+						}
+					}
+				}
+			}
+		}
+		out.WriteByte(tag[i])
+		i++
+	}
+	return out.String()
 }
 
 // collectReferenceDefs 收集全文里的链接定义与脚注定义。
@@ -409,17 +513,20 @@ func imageTag(img *InlineImage, image func(url string) string) string {
 	return `<img src="` + html.EscapeString(src) + `" alt="` + html.EscapeString(img.Alt) + `"` + title + imageSize(img.Size) + `>`
 }
 
-// imageSize 把嵌入语法的尺寸写成 img 的 width 与 height 属性。
+// imageSize 把嵌入或 HTML 指定的尺寸写成 img 的 width 与 height 属性。
 func imageSize(size string) string {
-	w, h, _ := strings.Cut(size, "x")
-	if w == "" {
+	if size == "" {
 		return ""
 	}
-	out := ` width="` + html.EscapeString(w) + `"`
-	if h != "" {
-		out += ` height="` + html.EscapeString(h) + `"`
+	w, h, _ := strings.Cut(size, "x")
+	var out strings.Builder
+	if w != "" {
+		out.WriteString(` width="` + html.EscapeString(w) + `"`)
 	}
-	return out
+	if h != "" {
+		out.WriteString(` height="` + html.EscapeString(h) + `"`)
+	}
+	return out.String()
 }
 
 // writeRunsNumbered 写出一段文字。numbers 给出脚注标签对应的显示编号，为空时沿用原文。

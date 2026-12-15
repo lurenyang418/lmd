@@ -135,14 +135,26 @@ func TestBlockImageFillsContentWidth(t *testing.T) {
 		{"窄正文", 800, 600, 360, "", 270},
 		{"指定宽度", 800, 600, 720, "240", 180},
 		{"指定宽度不超正文", 800, 600, 360, "900", 270},
+		{"百分比宽度", 800, 600, 720, "50%", 270},
+		{"仅指定高度", 800, 600, 720, "x150", 150},
+		{"同时指定宽高", 800, 600, 720, "300x120", 120},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			box := blockBox{w: tc.content}
-			h := placeImage(&box, richtext.Block{URL: "图", Size: tc.size}, map[string]*Picture{"图": {w: tc.width, h: tc.height}}, 16, nil)
+			h := placeImage(&box, richtext.Block{URL: "图", Size: tc.size, Align: richtext.AlignCenter}, map[string]*Picture{"图": {w: tc.width, h: tc.height}}, 16, nil)
 			if h != tc.wantHeight+8 {
 				t.Fatalf("图片应按正文或指定宽度等比排版，高度得到 %v，期望 %v", h, tc.wantHeight+8)
 			}
+			if box.align != richtext.AlignCenter || box.imageW <= 0 {
+				t.Fatalf("应记录图片对齐与绘制宽度: align=%v imageW=%v", box.align, box.imageW)
+			}
 		})
+	}
+	if got := alignedOffset(40, 720, 320, richtext.AlignCenter); got != 240 {
+		t.Fatalf("居中偏移 = %v，期望 240", got)
+	}
+	if got := alignedOffset(40, 720, 320, richtext.AlignRight); got != 440 {
+		t.Fatalf("右对齐偏移 = %v，期望 440", got)
 	}
 }
 

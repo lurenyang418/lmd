@@ -212,3 +212,62 @@ func TestHTMLHandlesSampleDocuments(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeHTMLImageSizeAndAlign(t *testing.T) {
+	source := strings.Join([]string{
+		`<div align="center"><img src="assets/a.png" width="320" alt="居中图"></div>`,
+		"",
+		`<center><img src="assets/b.png" style="width: 50%; height: 180px;"></center>`,
+		"",
+		`<img src="assets/c.png" height="200">`,
+		"",
+		`<div style="text-align: center">居中段落</div>`,
+		"",
+		`<p align="right">右对齐段落</p>`,
+		"",
+		`<figure><img src="assets/d.png" width="260"><figcaption>复杂块图注</figcaption></figure>`,
+		"",
+	}, "\n")
+	doc := Parse(source)
+	blocks := doc.Blocks()
+	if len(blocks) != 6 {
+		t.Fatalf("块数量 = %d，期望 6: %+v", len(blocks), blocks)
+	}
+	if blocks[0].Kind != Image || blocks[0].Size != "320" || blocks[0].Align != AlignCenter || blocks[0].Alt != "居中图" {
+		t.Fatalf("blocks[0] 异常: %+v", blocks[0])
+	}
+	if blocks[1].Kind != Image || blocks[1].Size != "50%x180" || blocks[1].Align != AlignCenter {
+		t.Fatalf("blocks[1] 异常: %+v", blocks[1])
+	}
+	if blocks[2].Kind != Image || blocks[2].Size != "x200" || blocks[2].URL != "assets/c.png" {
+		t.Fatalf("blocks[2] 异常: %+v", blocks[2])
+	}
+	if blocks[3].Kind != Paragraph || blocks[3].Align != AlignCenter {
+		t.Fatalf("blocks[3] 异常: %+v", blocks[3])
+	}
+	if blocks[4].Kind != Paragraph || blocks[4].Align != AlignRight {
+		t.Fatalf("blocks[4] 异常: %+v", blocks[4])
+	}
+	if doc.Markdown() != source {
+		t.Fatalf("未编辑时应无损回写原文:\ngot:\n%s\nwant:\n%s", doc.Markdown(), source)
+	}
+
+	got := doc.HTMLWith(func(url string) string {
+		if strings.HasPrefix(url, "assets/") {
+			return "data:image/png;base64,OK_" + strings.TrimPrefix(url, "assets/")
+		}
+		return ""
+	})
+	for _, want := range []string{
+		`<p style="text-align:center"><img src="data:image/png;base64,OK_a.png" alt="居中图" width="320"></p>`,
+		`<p style="text-align:center"><img src="data:image/png;base64,OK_b.png" alt="" width="50%" height="180"></p>`,
+		`<p><img src="data:image/png;base64,OK_c.png" alt="" height="200"></p>`,
+		`<p style="text-align:center">居中段落</p>`,
+		`<p style="text-align:right">右对齐段落</p>`,
+		`<img src="data:image/png;base64,OK_d.png" width="260">`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("导出 HTML 缺少 %q：\n%s", want, got)
+		}
+	}
+}
