@@ -12,5 +12,8 @@
   },
   "fileAssociations": [
     { "ext": ["md", "markdown"], "name": "Markdown 文档", "role": "Editor" }
-  ]
+  ],
+  "windows": {
+    "installerInclude": "scripts/windows-context-menu.nsh"
+  }
 }

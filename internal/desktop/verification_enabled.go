@@ -22,6 +22,7 @@ var verificationPath string
 
 // 验收仅访问独立副本和独立设置，不能覆盖用户文档或恢复草稿。
 func prepareVerification(files *Files) {
+	skipSystemIntegration = true
 	root, err := os.Getwd()
 	if err != nil {
 		panic(err)

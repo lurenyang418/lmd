@@ -405,6 +405,9 @@ type nativeApp struct {
 	systemFonts     []string
 	pendingFolderMu sync.Mutex
 	pendingFolder   string
+	pendingActionMu sync.Mutex
+	pendingAction   string
+	explorerMenuOn  bool
 
 	// verifyStep 由原生验证在挂载或帧同步时驱动界面，正式运行保持 nil。
 	verifyStep        func()
@@ -996,6 +999,7 @@ func (a *nativeApp) boot() {
 	go func() {
 		settings := loadNativeSettings()
 		customThemes := loadCustomExportThemes()
+		explorerMenu := explorerContextMenuEnabled()
 		drafts, recoveryOK := readNativeRecoveryState()
 		session, sessionOK := readNativeSessionState()
 		sessionFiles := loadSessionFiles(session)
@@ -1004,6 +1008,7 @@ func (a *nativeApp) boot() {
 			a.sessionBlocked = !sessionOK
 			a.settings = settings
 			a.customExportThemes = customThemes
+			a.explorerMenuOn = explorerMenu
 			a.applySettings()
 			// 启动时已打开的文档全部做成标签，不只保留当前一份。
 			for _, doc := range a.files.store.List() {
@@ -1027,6 +1032,7 @@ func (a *nativeApp) boot() {
 			if !a.drainPendingFolder() {
 				a.reloadNavigation()
 			}
+			a.drainPendingAction()
 		})
 	}()
 }
@@ -1041,6 +1047,27 @@ func (a *nativeApp) applySettings() {
 		}
 	}
 	a.notify()
+}
+
+func (a *nativeApp) setExplorerContextMenuEnabled(on bool) {
+	if !supportsExplorerContextMenu() {
+		return
+	}
+	prev := a.explorerMenuOn
+	a.explorerMenuOn = on
+	a.notify()
+	go func() {
+		err := setExplorerContextMenu(on)
+		a.update(func() {
+			if err != nil {
+				a.explorerMenuOn = prev
+				a.settingsStatus = err.Error()
+				return
+			}
+			a.explorerMenuOn = explorerContextMenuEnabled()
+			a.settingsStatus = "调整即时生效"
+		})
+	}()
 }
 
 func (a *nativeApp) testS3Connection() {
@@ -1332,6 +1359,43 @@ func isDroppableImagePath(path string) bool {
 		return true
 	}
 	return false
+}
+
+func (a *nativeApp) focusMainWindow() {
+	if win := a.window(); win != nil && !win.IsDestroyed() {
+		win.Show()
+		win.Focus()
+	}
+	mygo.App.Focus()
+}
+
+// enqueueAction 排队执行由任务栏 JumpList 或外部启动传入的动作命令。
+func (a *nativeApp) enqueueAction(cmd string) {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return
+	}
+	a.pendingActionMu.Lock()
+	a.pendingAction = cmd
+	a.pendingActionMu.Unlock()
+	if a.booted.Load() {
+		a.update(func() {
+			a.drainPendingAction()
+		})
+	}
+}
+
+func (a *nativeApp) drainPendingAction() {
+	if !a.sessionReady {
+		return
+	}
+	a.pendingActionMu.Lock()
+	cmd := a.pendingAction
+	a.pendingAction = ""
+	a.pendingActionMu.Unlock()
+	if cmd != "" {
+		a.command(cmd)
+	}
 }
 
 // enqueueOpenFolder 排队打开一个目录作为工作区；启动尚未完成时延后到 boot 结束后执行，避免与初始配置加载竞态。

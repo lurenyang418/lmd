@@ -1104,6 +1104,15 @@ func (a *nativeApp) viewSettingsGeneral(p settingsPalette) {
 			settingsIconSegmented(p, []string{"sun", "moon", "monitor"}, settingsThemeLabels, indexOf(settingsThemeIDs, a.settings.Theme), func(i int) { a.setTheme(settingsThemeIDs[i]) })
 		})
 	})
+	if supportsExplorerContextMenu() {
+		settingsGroup(p, "系统集成", func() {
+			settingsRow(p, "资源管理器右键菜单", "在文件夹及 Markdown 文件的右键菜单中显示「用 lmd 打开」。", func() {
+				settingsToggle(p, "资源管理器右键菜单", a.explorerMenuOn, func(on bool) {
+					a.setExplorerContextMenuEnabled(on)
+				})
+			})
+		})
+	}
 	settingsGroup(p, "书写习惯", func() {
 		settingsRow(p, "专注模式", "淡化当前段落之外的文字。", func() {
 			settingsToggle(p, "专注模式", a.settings.FocusMode, func(on bool) {

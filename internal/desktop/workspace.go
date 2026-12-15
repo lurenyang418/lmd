@@ -164,7 +164,11 @@ func (w *Workspace) ClearRecent() error {
 	if err != nil {
 		return err
 	}
-	return s.ClearRecent()
+	err = s.ClearRecent()
+	if err == nil && !skipSystemIntegration && mygo.App.IsReady() {
+		_ = mygo.App.ClearRecentDocuments()
+	}
+	return err
 }
 func (w *Workspace) BrowseImage(ctx context.Context, documentPath string) (string, error) {
 	s, err := w.backend()
@@ -211,5 +215,9 @@ func (w *Workspace) rememberAuthorized(path string) error {
 	if err != nil {
 		return err
 	}
-	return s.RememberAuthorized(path)
+	err = s.RememberAuthorized(path)
+	if err == nil && path != "" && !skipSystemIntegration && mygo.App.IsReady() {
+		_ = mygo.App.AddRecentDocument(path)
+	}
+	return err
 }

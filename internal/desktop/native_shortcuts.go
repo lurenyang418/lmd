@@ -65,6 +65,24 @@ func nativeApplicationMenu(app *nativeApp) *mygo.Menu {
 	})
 }
 
+// nativeDockMenu 提供 macOS Dock 图标右键的快捷入口。
+func nativeDockMenu(app *nativeApp) *mygo.Menu {
+	run := func(cmd string) {
+		app.focusMainWindow()
+		app.update(func() {
+			if app.settingsOn {
+				app.settingsOn = false
+			}
+			app.command(cmd)
+		})
+	}
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{ID: "dock-new", Label: "新建文档", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { run("new") }},
+		{ID: "dock-open", Label: "打开文件…", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { run("open") }},
+		{ID: "dock-folder", Label: "打开文件夹…", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { run("folder") }},
+	})
+}
+
 // shortcutScope 标记快捷键的生效范围。
 type shortcutScope uint8
 

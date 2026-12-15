@@ -348,3 +348,43 @@ func TestOpenFolderShortcutDefault(t *testing.T) {
 		t.Fatalf("应检测到与 openFolder 冲突，实际 = %q", other)
 	}
 }
+
+func TestHandleLaunchArgsAndWorkspaceNodeBoundary(t *testing.T) {
+	dir := t.TempDir()
+	subDir := filepath.Join(dir, "notes")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	docPath := filepath.Join(dir, "hello.md")
+	if err := os.WriteFile(docPath, []byte("# hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app, _ := newTestApp(t)
+	handleLaunchArgs(app, []string{"-psn_0_12345", "notes", "hello.md", "--action=new"}, dir)
+	if app.pendingFolder != subDir {
+		t.Fatalf("pendingFolder = %q，期望 %q", app.pendingFolder, subDir)
+	}
+	if app.pendingAction != "new" {
+		t.Fatalf("pendingAction = %q，期望 %q", app.pendingAction, "new")
+	}
+	if got := app.files.takePending(); got != docPath {
+		t.Fatalf("queued file = %q，期望 %q", got, docPath)
+	}
+
+	if _, err := app.workspace.SwitchProject(dir); err != nil {
+		t.Fatalf("切换工作区失败: %v", err)
+	}
+	wantDoc := docPath
+	if resolved, err := filepath.EvalSymlinks(docPath); err == nil {
+		wantDoc = resolved
+	}
+	if full, ok := app.workspaceNodePath(workspace.Node{Path: "hello.md"}); !ok || full != wantDoc {
+		t.Fatalf("合法工作区路径校验失败: full=%q ok=%v want=%q", full, ok, wantDoc)
+	}
+	for _, bad := range []string{"", ".", "..", "../escape.md"} {
+		if full, ok := app.workspaceNodePath(workspace.Node{Path: bad}); ok {
+			t.Fatalf("越界工作区路径 %q 不应被放行，得到 %q", bad, full)
+		}
+	}
+}

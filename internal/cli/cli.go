@@ -87,6 +87,11 @@ func Run(args []string, version string, in io.Reader, out, errOut io.Writer, lau
 		return true, runNew(clean[1:], in, out, errOut)
 	case "append":
 		return true, runAppend(clean[1:], in, out, errOut)
+	case "--action=new", "--action=open-folder":
+		if launch != nil {
+			launch([]string{clean[0]})
+		}
+		return false, 0
 	default:
 		if strings.HasPrefix(clean[0], "-") {
 			fmt.Fprintf(errOut, "未知选项：%s\n\n%s", clean[0], usageText())

@@ -83,4 +83,15 @@ func TestCLIOutlineStatsExportNewAppend(t *testing.T) {
 	if handled || code != 0 || len(launched) != 1 || launched[0] != note {
 		t.Fatalf("open 启动回调异常: handled=%v code=%d launched=%v", handled, code, launched)
 	}
+
+	// 7. JumpList 动作参数应透传给 GUI 启动回调。
+	for _, action := range []string{"--action=new", "--action=open-folder"} {
+		launched = nil
+		handled, code = Run([]string{action}, "0.4.0", nil, &out, &errOut, func(files []string) {
+			launched = files
+		})
+		if handled || code != 0 || len(launched) != 1 || launched[0] != action {
+			t.Fatalf("action %s 启动回调异常: handled=%v code=%d launched=%v", action, handled, code, launched)
+		}
+	}
 }

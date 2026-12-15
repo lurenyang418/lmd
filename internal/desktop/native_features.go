@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -465,16 +466,70 @@ func (a *nativeApp) treeMenu(node workspace.Node) func(m *ui.Menu) {
 			m.Item("打开").OnClick(func() {
 				a.openWorkspace(node.Path)
 			})
+			if runtime.GOOS == "darwin" {
+				m.Item("快速查看").OnClick(func() {
+					if full, ok := a.workspaceNodePath(node); ok {
+						if err := mygo.Shell.PreviewItem(full); err != nil {
+							a.notice = "无法快速查看：" + err.Error()
+							a.notify()
+						}
+					}
+				})
+			}
 		}
 		m.Item("重命名…").OnClick(func() {
 			a.askRename(node)
 		})
 		m.Item("在文件夹中显示").OnClick(func() {
-			if root := a.workspaceRoot(); root != "" {
-				mygo.Shell.ShowItemInFolder(filepath.Join(root, filepath.FromSlash(node.Path)))
+			if full, ok := a.workspaceNodePath(node); ok {
+				mygo.Shell.ShowItemInFolder(full)
 			}
 		})
+		m.Separator()
+		m.Item(trashActionLabel()).OnClick(func() {
+			a.trashWorkspaceNode(node)
+		})
 	}
+}
+
+func trashActionLabel() string {
+	if runtime.GOOS == "darwin" {
+		return "移到废纸篓"
+	}
+	return "移到回收站"
+}
+
+func (a *nativeApp) workspaceNodePath(node workspace.Node) (string, bool) {
+	root := a.workspaceRoot()
+	if root == "" || strings.TrimSpace(node.Path) == "" {
+		return "", false
+	}
+	cleanRoot := filepath.Clean(root)
+	full := filepath.Join(cleanRoot, filepath.FromSlash(node.Path))
+	rel, err := filepath.Rel(cleanRoot, full)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return full, true
+}
+
+func (a *nativeApp) trashWorkspaceNode(node workspace.Node) {
+	full, ok := a.workspaceNodePath(node)
+	if !ok {
+		return
+	}
+	label := trashActionLabel()
+	go func() {
+		err := mygo.Shell.TrashItem(full)
+		a.update(func() {
+			if err != nil {
+				a.notice = "无法" + label + "：" + err.Error()
+				return
+			}
+			a.notice = "已" + label
+			a.reloadNavigation()
+		})
+	}()
 }
 
 const externalInterval = 2 * time.Second
