@@ -10,6 +10,9 @@ import (
 var (
 	headingTagRe = regexp.MustCompile(`(?is)<h([1-3])([^>]*)>(.*?)</h[1-3]>`)
 	htmlTagRe    = regexp.MustCompile(`<[^>]+>`)
+	tableBlockRe = regexp.MustCompile(`(?is)<table\b([^>]*)>([\s\S]*?)</table>`)
+	firstRowRe   = regexp.MustCompile(`(?is)<tr\b[^>]*>([\s\S]*?)</tr>`)
+	cellTagRe    = regexp.MustCompile(`(?is)<t[hd]\b`)
 )
 
 type tocEntry struct {
@@ -18,10 +21,10 @@ type tocEntry struct {
 	Text  string
 }
 
-// PrepareBody 在正文 HTML 上按配置注入标题锚点、自动目录（TOC）与独立首页封面。
-// 当 ShowTOC 与 CoverPage 均为 false 时原样返回 body，零额外开销。
+// PrepareBody 在正文 HTML 上按配置注入宽表打印标记、标题锚点、自动目录（TOC）与独立首页封面。
 func PrepareBody(body, docTitle string, cfg Config) string {
 	cfg = cfg.Normalized()
+	body = annotateWideTables(body)
 	if !cfg.ShowTOC && !cfg.CoverPage {
 		return body
 	}
@@ -76,4 +79,36 @@ func PrepareBody(body, docTitle string, cfg Config) string {
 		prefix.WriteString("</ol>\n</nav>\n")
 	}
 	return prefix.String() + rewritten
+}
+
+// annotateWideTables 按首行列数给宽表格标记打印样式类：5-6 列为 table-wide，7 列及以上为 table-dense。
+func annotateWideTables(body string) string {
+	if !strings.Contains(strings.ToLower(body), "<table") {
+		return body
+	}
+	return tableBlockRe.ReplaceAllStringFunc(body, func(match string) string {
+		sub := tableBlockRe.FindStringSubmatch(match)
+		if len(sub) != 3 {
+			return match
+		}
+		attrs, inner := sub[1], sub[2]
+		row := firstRowRe.FindStringSubmatch(inner)
+		if len(row) != 2 {
+			return match
+		}
+		cols := len(cellTagRe.FindAllStringIndex(row[1], -1))
+		cls := ""
+		switch {
+		case cols >= 7:
+			cls = "table-dense"
+		case cols >= 5:
+			cls = "table-wide"
+		default:
+			return match
+		}
+		if strings.Contains(strings.ToLower(attrs), "class=") {
+			return match
+		}
+		return fmt.Sprintf(`<table class="%s"%s>%s</table>`, cls, attrs, inner)
+	})
 }

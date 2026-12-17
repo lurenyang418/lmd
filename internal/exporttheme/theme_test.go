@@ -1,6 +1,7 @@
 package exporttheme
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,65 @@ func TestPageDimensionsAndContentWidth(t *testing.T) {
 	compact.Margin = MarginCompact
 	if wide.ContentWidthPX() >= compact.ContentWidthPX() {
 		t.Fatalf("宽边距可用宽度应小于紧凑边距：%v >= %v", wide.ContentWidthPX(), compact.ContentWidthPX())
+	}
+}
+
+func TestCSSPrintRulesAvoidTruncationAndOrphanImages(t *testing.T) {
+	portrait := DefaultConfig()
+	landscape := DefaultConfig()
+	landscape.Landscape = true
+	pCSS := CSS(Resolve(portrait, false), portrait)
+	lCSS := CSS(Resolve(landscape, false), landscape)
+	for _, want := range []string{
+		"pre { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere;",
+		"thead { display: table-header-group; }",
+		"object-fit: contain",
+		"table { break-inside: auto;",
+		"td, th { overflow-wrap: break-word;",
+		"box-decoration-break: clone;",
+		"orphans: 3; widows: 3;",
+		"@page { background: ",
+		".tok-str { color: var(--accent); }",
+		".tok-cmt { color: var(--muted); }",
+	} {
+		if !strings.Contains(pCSS, want) {
+			t.Fatalf("打印样式缺少 %q", want)
+		}
+	}
+	if strings.Contains(pCSS, "82vh") {
+		t.Fatal("封面不应再用 vh 高度")
+	}
+	if strings.Contains(pCSS, "pre, table, blockquote") {
+		t.Fatal("代码块与表格不应再强制不分页")
+	}
+	_, ph := portrait.PrintContentInches()
+	_, lh := landscape.PrintContentInches()
+	if lh >= ph {
+		t.Fatalf("横向单页可用高度应小于纵向：%v >= %v", lh, ph)
+	}
+	if !strings.Contains(pCSS, fmt.Sprintf("max-height: %.2fin", ph*0.88)) || !strings.Contains(lCSS, fmt.Sprintf("max-height: %.2fin", lh*0.88)) {
+		t.Fatal("图片最大高度应随纸张方向变化")
+	}
+	for _, want := range []string{"table.table-wide", "table.table-dense"} {
+		if !strings.Contains(pCSS, want) {
+			t.Fatalf("打印样式缺少宽表规则 %q", want)
+		}
+	}
+}
+
+func TestPrepareBodyAnnotatesWideTables(t *testing.T) {
+	narrow := "<table><thead><tr><th>A</th><th>B</th><th>C</th></tr></thead></table>"
+	wide := "<table><thead><tr><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead></table>"
+	dense := "<table><thead><tr><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead></table>"
+	cfg := DefaultConfig()
+	if got := PrepareBody(narrow, "", cfg); got != narrow {
+		t.Fatalf("3 列表格不应添加宽表类: %s", got)
+	}
+	if got := PrepareBody(wide, "", cfg); !strings.Contains(got, `<table class="table-wide">`) {
+		t.Fatalf("5 列表格应标记 table-wide: %s", got)
+	}
+	if got := PrepareBody(dense, "", cfg); !strings.Contains(got, `<table class="table-dense">`) {
+		t.Fatalf("7 列表格应标记 table-dense: %s", got)
 	}
 }
 

@@ -284,10 +284,12 @@ func writeLeaf(out *strings.Builder, b *editBlock, image func(url string) string
 		}
 	case Code:
 		class := ""
+		lang := ""
 		if b.Lang != "" {
-			class = ` class="language-` + html.EscapeString(strings.Fields(b.Lang)[0]) + `"`
+			lang = strings.Fields(b.Lang)[0]
+			class = ` class="language-` + html.EscapeString(lang) + `"`
 		}
-		out.WriteString("<pre><code" + class + ">" + html.EscapeString(b.Code) + "</code></pre>\n")
+		out.WriteString("<pre><code" + class + ">" + highlightCodeHTML(b.Code, lang) + "</code></pre>\n")
 	case Horizontal:
 		out.WriteString("<hr>\n")
 	case TableBlock:
@@ -328,6 +330,63 @@ func writeLeaf(out *strings.Builder, b *editBlock, image func(url string) string
 		writeRunsNumbered(out, b.Runs, r, numbers, refs, image)
 		out.WriteString("</p>\n")
 	}
+}
+
+// highlightCodeHTML 给导出代码块做最小语法着色：字符串字面量标为 tok-str，行注释标为 tok-cmt，
+// 与原生编辑器保持同一套轻量着色规则，不引入外部高亮库。
+func highlightCodeHTML(code, lang string) string {
+	if code == "" {
+		return ""
+	}
+	hash := false
+	switch strings.ToLower(lang) {
+	case "py", "python", "sh", "bash", "zsh", "shell", "yaml", "yml", "toml", "ruby", "rb", "r", "perl", "dockerfile", "makefile":
+		hash = true
+	}
+	lines := strings.Split(code, "\n")
+	var out strings.Builder
+	for li, line := range lines {
+		if li > 0 {
+			out.WriteByte('\n')
+		}
+		rs := []rune(line)
+		plainStart := 0
+		flushPlain := func(end int) {
+			if end > plainStart {
+				out.WriteString(html.EscapeString(string(rs[plainStart:end])))
+			}
+		}
+		for i := 0; i < len(rs); i++ {
+			switch r := rs[i]; {
+			case r == '"' || r == '\'' || r == '`':
+				end := i + 1
+				for end < len(rs) && rs[end] != r {
+					if rs[end] == '\\' && r != '`' {
+						end++
+					}
+					end++
+				}
+				if end >= len(rs) {
+					continue
+				}
+				flushPlain(i)
+				out.WriteString(`<span class="tok-str">`)
+				out.WriteString(html.EscapeString(string(rs[i : end+1])))
+				out.WriteString(`</span>`)
+				i = end
+				plainStart = end + 1
+			case (r == '/' && i+1 < len(rs) && rs[i+1] == '/' && (i == 0 || rs[i-1] != ':')) || (hash && r == '#'):
+				flushPlain(i)
+				out.WriteString(`<span class="tok-cmt">`)
+				out.WriteString(html.EscapeString(string(rs[i:])))
+				out.WriteString(`</span>`)
+				i = len(rs)
+				plainStart = len(rs)
+			}
+		}
+		flushPlain(len(rs))
+	}
+	return out.String()
 }
 
 func alignStyleAttr(a Align) string {

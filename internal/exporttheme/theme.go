@@ -127,6 +127,18 @@ func (c Config) WindowSizePX() (width, height int) {
 	return int(math.Round(wIn * 96)), int(math.Round(hIn * 96))
 }
 
+// PrintContentInches 返回按纸张方向与页边距扣除后的单页可用内容宽高（英寸）。
+func (c Config) PrintContentInches() (width, height float64) {
+	cfg := c.Normalized()
+	wIn, hIn := cfg.PageSizeInches()
+	if cfg.Landscape {
+		wIn, hIn = hIn, wIn
+	}
+	width = wIn - 2*cfg.MarginInches()
+	height = hIn - 2*cfg.VerticalMarginInches()
+	return max(width, 2), max(height, 2)
+}
+
 // ContentWidthPX 返回扣除页边距后的可用正文宽度（像素），供 Mermaid 布局限宽使用。
 func (c Config) ContentWidthPX() float32 {
 	cfg := c.Normalized()

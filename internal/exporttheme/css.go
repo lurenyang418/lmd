@@ -141,8 +141,46 @@ a { text-decoration: underline; }
 `)
 	}
 
-	b.WriteString("@media print { html, body { background: var(--paper); -webkit-print-color-adjust: exact; print-color-adjust: exact; } main { max-width: none; padding: 0; } pre, table, blockquote, .callout, img, .diagram, .math-display, .export-toc { break-inside: avoid; } h1, h2, h3 { break-after: avoid; } .export-cover { min-height: 82vh; border-bottom: 0; break-after: page; } }\n")
+	writePrintRules(&b, t, cfg)
 	return b.String()
+}
+
+// writePrintRules 写入打印专用规则：按纸张可用宽高限制图片与图表，代码与表格允许跨页并自动换行，
+// 避免单页只有一张图、长代码被截断以及表格被挤压。
+func writePrintRules(b *strings.Builder, t Theme, cfg Config) {
+	_, contentH := cfg.PrintContentInches()
+	// 单个图片或图表最高占一页可用高度的 88%，留出标题与间距，避免被推到新页后仍放不下。
+	maxMedia := contentH * 0.88
+	// 封面按单页可用高度排版，不再用 vh：隐藏窗口的 vh 等于整张纸高，扣掉页边距后会溢出成空白页。
+	cover := contentH - 0.4
+	fmt.Fprintf(b, `.tok-str { color: var(--accent); }
+.tok-cmt { color: var(--muted); }
+@media print {
+@page { background: %s; }
+html, body { background: var(--paper); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+main { max-width: none; padding: 0; }
+p, li, blockquote { orphans: 3; widows: 3; }
+blockquote, .callout, .export-toc, tr, li { break-inside: avoid; }
+h1, h2, h3, h4 { break-after: avoid; }
+img, .diagram, .math-display { break-inside: avoid; }
+img { max-width: 100%% !important; max-height: %.2fin !important; width: auto; height: auto !important; object-fit: contain; }
+.diagram svg, .math-display svg { max-width: 100%% !important; max-height: %.2fin !important; width: auto; height: auto !important; }
+pre { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; break-inside: auto; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+p, li, a, blockquote, .callout, h1, h2, h3, h4, h5, h6 { overflow-wrap: anywhere; }
+table { break-inside: auto; table-layout: auto; }
+table.table-wide { font-size: .85em; }
+table.table-wide th, table.table-wide td { padding: 5px 7px; }
+table.table-dense { font-size: .76em; }
+table.table-dense th, table.table-dense td { padding: 4px 5px; }
+thead { display: table-header-group; }
+tfoot { display: table-footer-group; }
+th { white-space: nowrap; }
+td, th { overflow-wrap: break-word; vertical-align: top; }
+td code, th code { white-space: pre-wrap; overflow-wrap: break-word; }
+.export-cover { min-height: %.2fin; border-bottom: 0; break-after: page; }
+}
+`, t.Paper, maxMedia, maxMedia, cover)
 }
 
 func pageSizeKeyword(pageSize string) string {

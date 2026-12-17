@@ -271,3 +271,16 @@ func TestNativeHTMLImageSizeAndAlign(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLHighlightsCodeStringsAndComments(t *testing.T) {
+	source := "```python\nurl = \"https://example.com\"  # 接口地址\n```\n"
+	got := Parse(source).HTML()
+	for _, want := range []string{
+		`<span class="tok-str">&#34;https://example.com&#34;</span>`,
+		`<span class="tok-cmt"># 接口地址</span>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("代码块导出缺少高亮 %q：\n%s", want, got)
+		}
+	}
+}

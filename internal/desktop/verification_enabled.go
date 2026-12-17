@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -621,6 +623,15 @@ func startNativeVerification(win *mygo.Window, app *nativeApp) {
 		}
 		_ = os.WriteFile("verification/native-export-technical.pdf", techPDF, 0644)
 		results["exportTechnicalPDFBytes"] = len(techPDF)
+		if pw, ph, ok := pdfFirstMediaBox(pdf); ok && pw >= ph {
+			finishNativeVerification(results, fmt.Errorf("默认 A4 纵向 PDF 尺寸异常：%.1f x %.1f", pw, ph))
+			return
+		}
+		if tw, th, ok := pdfFirstMediaBox(techPDF); ok && tw <= th {
+			finishNativeVerification(results, fmt.Errorf("A5 横向 PDF 尺寸异常：%.1f x %.1f", tw, th))
+			return
+		}
+		results["exportPDFOrientationVerified"] = true
 
 		// 验证快捷速查弹窗与导出选项弹窗在真实窗口中正常打开和关闭。
 		mygo.RunOnMain(func() {
@@ -867,4 +878,19 @@ func finishNativeVerification(results map[string]any, err error) {
 	}
 	fmt.Println("通过：MyGo Native UI 排版、中文与 emoji 编辑、撤销重做、组合输入、格式、保存和多标签")
 	mygo.App.Exit(0)
+}
+
+var pdfMediaBoxRe = regexp.MustCompile(`/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)`)
+
+func pdfFirstMediaBox(pdf []byte) (float64, float64, bool) {
+	m := pdfMediaBoxRe.FindSubmatch(pdf)
+	if len(m) != 3 {
+		return 0, 0, false
+	}
+	w, err1 := strconv.ParseFloat(string(m[1]), 64)
+	h, err2 := strconv.ParseFloat(string(m[2]), 64)
+	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return w, h, true
 }
